@@ -1134,32 +1134,38 @@
         };
 
         window.UI = {
+            // Con un formulario, tocar fuera no cierra la ventana: se perdería lo escrito.
+            ventana: (htmlContent, extraClass = "") => `
+                <div class="modal-overlay" onclick="if(event.target === this && !this.querySelector('form')) this.remove()">
+                    <div class="modal-content ${extraClass}">
+                        ${htmlContent}
+                    </div>
+                </div>
+            `,
             showModal: function(htmlContent, extraClass = "") {
                 const container = document.getElementById("modal-container");
-                if (container) {
-                    container.innerHTML = `
-                        <div class="modal-overlay" onclick="if(event.target === this) window.UI.closeModal()">
-                            <div class="modal-content ${extraClass}">
-                                ${htmlContent}
-                            </div>
-                        </div>
-                    `;
-                }
+                if (container) container.innerHTML = this.ventana(htmlContent, extraClass);
             },
             closeModal: function() {
                 const container = document.getElementById("modal-container");
                 if (container) container.innerHTML = "";
             },
             showAlert: function(message) {
-                this.showModal(`
+                const container = document.getElementById("modal-container");
+                if (!container) return;
+                container.querySelector(".aviso")?.closest(".modal-overlay").remove();
+                // Si hay un formulario abierto, el aviso va encima y el formulario conserva lo escrito.
+                if (!container.querySelector("form")) container.innerHTML = "";
+                container.insertAdjacentHTML("beforeend", this.ventana(`
                     <div class="text-center p-4">
                         <h3 class="mb-4 font-bold text-xl text-text">Mensaje</h3>
                         <p class="mb-6 text-gray">${esc(message)}</p>
                         <div class="flex justify-center">
-                            <button class="btn btn-primary w-full sm:w-auto px-8" onclick="window.UI.closeModal()">Entendido</button>
+                            <button class="btn btn-primary w-full sm:w-auto px-8" onclick="this.closest('.modal-overlay').remove()">Entendido</button>
                         </div>
                     </div>
-                `);
+                `, "aviso"));
+                container.querySelector(".aviso button").focus();
             }
         };
 
@@ -1246,8 +1252,10 @@
                     const user = auth.currentUser;
                     await reauthenticateWithCredential(user, EmailAuthProvider.credential(user.email, formEl.elements.currentPassword.value));
                     await updatePassword(user, formEl.elements.newPassword.value);
+                    window.UI.closeModal();
                     window.UI.showAlert("Contraseña actualizada exitosamente.");
                 } catch (error) {
+                    if (btn) btn.disabled = false;
                     console.error("Cambio de contraseña:", error.code);
                     const incorrecta = ["auth/wrong-password", "auth/invalid-credential"].includes(error.code);
                     window.UI.showAlert(incorrecta ? "La contraseña actual es incorrecta." : "No se pudo cambiar la contraseña. Inténtalo de nuevo.");
@@ -2134,7 +2142,7 @@
                         <form onsubmit="event.preventDefault(); window.AdminViews.saveExam('${courseId}', ${contentId ? `'${contentId}'` : 'null'})">
                             <div class="form-group">
                                 <label>Puntaje mínimo para aprobar (%)</label>
-                                <input type="number" id="exam-score" class="form-control" value="${window.tempExam.passScore}" min="1" max="100" required>
+                                <input type="number" id="exam-score" class="form-control" value="${window.tempExam.passScore}" onchange="window.tempExam.passScore = parseInt(this.value)" min="1" max="100" required>
                             </div>
                             <div id="questions-container">${questionsHtml}</div>
                             <button type="button" class="btn btn-outline w-full mb-4" onclick="window.AdminViews.addTempQuestion()">Agregar Pregunta</button>
