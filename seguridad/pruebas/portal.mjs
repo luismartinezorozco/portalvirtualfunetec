@@ -51,7 +51,7 @@ const ANTIGUOS = {
 
 let navegador, apaga;
 const web = createServer((_, r) => r.setHeader('content-type', 'text/html; charset=utf-8')
-  .end(readFileSync(new URL('../portal/index.html', import.meta.url))));
+  .end(readFileSync(new URL('../../index.html', import.meta.url))));
 const errores = [];
 before(async () => {
   apaga = await arrancaServidor();
@@ -337,6 +337,15 @@ test('recorrido completo entre estudiante, docente y administrador', async () =>
   await profe.locator('.modal-content button[type=submit]').click();
   await ve(profe, 'Contraseña actualizada exitosamente.');
   await entra('10', 'clave-profe-2');
+
+  // El estudiante tambien puede cambiar la suya.
+  await ana.click('#profile-btn-container');
+  await ana.fill('[name=currentPassword]', 'clave-ana');
+  await ana.fill('[name=newPassword]', 'clave-ana-2');
+  await ana.locator('.modal-content button[type=submit]').click();
+  await ve(ana, 'Contraseña actualizada exitosamente.');
+  await pulsa(ana, 'Entendido');
+  await entra('1.234', 'clave-ana-2');
 
   // Cerrar sesion borra los datos en memoria; recargar conserva la sesion.
   await ana.reload();

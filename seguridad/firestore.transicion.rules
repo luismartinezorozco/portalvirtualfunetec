@@ -1,7 +1,7 @@
 rules_version = '2';
 
-// REGLAS DE TRANSICION: permiten que convivan el portal actual (index.html de la
-// raiz) y el nuevo mientras se prueba. Son un paso intermedio: las definitivas
+// REGLAS DE TRANSICION: permiten que convivan el portal anterior y el nuevo
+// hasta terminar el cambio. Son un paso intermedio: las definitivas
 // estan en firestore.rules. Las cuentas nuevas ya quedan protegidas como en ellas.
 //
 // Todo lo que no este permitido aqui queda cerrado, incluida "attempts".
@@ -10,7 +10,7 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /artifacts/funetec-lms/public/data {
 
-      // Portal actual: exige sesion, aunque sea anonima.
+      // Portal anterior: exige sesion, aunque sea anonima.
       match /{coleccion}/{id} {
         allow read, write: if request.auth != null
           && coleccion in ['users', 'courses', 'contents', 'exams', 'enrollments',

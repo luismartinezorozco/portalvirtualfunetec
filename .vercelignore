@@ -1,3 +1,2 @@
-# Trabajo en curso: solo se publica la pagina del portal nuevo, en /seguridad/portal/.
-/seguridad/*
-!/seguridad/portal
+# Servidor, reglas y pruebas: no forman parte de la pagina.
+/seguridad
