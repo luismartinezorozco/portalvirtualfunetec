@@ -542,6 +542,39 @@
         import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
         import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+        // Todo dato que venga de la base se muestra con esc(): nunca como HTML.
+        const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+        const enlaceSeguro = (url) => /^https?:\/\//i.test(url || "") ? esc(url) : "#";
+        const fechaLocal = (d) =>
+            `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+        // Aviso flotante: no cierra la ventana ni el formulario que esté abierto.
+        function avisar(texto) {
+            let el = document.getElementById("aviso-guardado");
+            if (!el) {
+                el = document.createElement("div");
+                el.id = "aviso-guardado";
+                el.setAttribute("role", "alert");
+                el.style.cssText = "position:fixed;left:16px;right:16px;bottom:16px;max-width:480px;margin:auto;z-index:99999;background:#991b1b;color:#fff;padding:14px 18px;border-radius:10px;font-weight:600;box-shadow:0 8px 24px rgba(0,0,0,.25);cursor:pointer";
+                el.onclick = () => el.remove();
+                document.body.appendChild(el);
+            }
+            el.textContent = texto;
+        }
+
+        // Avisa si la base rechaza un cambio o si tarda en confirmarlo por falta de conexión.
+        function vigilarGuardado(promesa) {
+            const demora = "Sin conexión: hay cambios que aún no se han guardado. No cierres esta página.";
+            const reloj = setTimeout(() => avisar(demora), 10000);
+            promesa.then(() => {
+                const el = document.getElementById("aviso-guardado");
+                if (el && el.textContent === demora) el.remove();
+            }, (error) => {
+                console.error("No se pudo guardar:", error);
+                avisar("No se pudo guardar el último cambio. Recarga la página e inténtalo de nuevo.");
+            }).finally(() => clearTimeout(reloj));
+        }
+
         window.State = { currentUser: null };
         window.currentRoute = { id: null, params: {} };
         
@@ -690,32 +723,30 @@
                     }
 
                     const collections = Object.keys(cache);
-                    let loadedCount = 0;
+                    const cargadas = new Set();
 
                     collections.forEach((colName) => {
-                        onSnapshot(getSafeCollection(colName), (snapshot) => {
-                            cache[colName] = snapshot.docs.map((docSnap) => ({ id: docSnap.id, ...docSnap.data() }));
+                        onSnapshot(getSafeCollection(colName), { includeMetadataChanges: true }, (snapshot) => {
+                            // Sin conexión, la primera respuesta llega vacía: no es el contenido real.
+                            const primera = !cargadas.has(colName);
+                            if (primera && snapshot.metadata.fromCache) return;
+                            if (!primera && snapshot.docChanges().length === 0) return;
+                            cargadas.add(colName);
+                            // Los ID se escriben dentro de los botones: se omiten los que tengan comillas o símbolos.
+                            cache[colName] = snapshot.docs.filter((docSnap) => !/['"<>&\\`]/.test(docSnap.id))
+                                .map((docSnap) => ({ ...docSnap.data(), id: docSnap.id }));
                             
                             if (window.dbInitialized) {
                                 if (window.State.currentUser && window.currentRoute.id) {
                                     window.renderNotifications();
+                                    // No repintar durante un examen, un taller o un video: se perdería lo que hace el estudiante.
+                                    if (window.currentRoute.id === "student-exam"
+                                        || document.querySelector("#workshop-form, #player-area iframe")) return;
                                     window.Router.navigate(window.currentRoute.id, window.currentRoute.params);
                                 }
                             } else {
-                                loadedCount++;
-                                if (loadedCount === collections.length) {
+                                if (cargadas.size === collections.length) {
                                     window.dbInitialized = true;
-                                    
-                                    if (!cache.users.some(u => u.document === "admin@funetec.com")) {
-                                        window.DB.add("users", {
-                                            name: "Administrador",
-                                            document: "admin@funetec.com",
-                                            email: "admin@funetec.com",
-                                            password: "admin123",
-                                            role: "admin",
-                                            active: true
-                                        }, "u1");
-                                    }
                                     safeCallback();
                                 }
                             }
@@ -733,7 +764,7 @@
                 const docRef = documentId ? doc(getSafeCollection(collectionName), documentId) : doc(getSafeCollection(collectionName));
                 data.id = docRef.id;
                 if (cache[collectionName]) cache[collectionName].push(data);
-                setDoc(docRef, data);
+                vigilarGuardado(setDoc(docRef, data));
                 return data;
             },
             update: function(collectionName, documentId, data) {
@@ -743,13 +774,13 @@
                         cache[collectionName][index] = { ...cache[collectionName][index], ...data };
                     }
                 }
-                updateDoc(doc(db, "artifacts", appId, "public", "data", collectionName, documentId), data);
+                vigilarGuardado(updateDoc(doc(db, "artifacts", appId, "public", "data", collectionName, documentId), data));
             },
             delete: function(collectionName, documentId) {
                 if (cache[collectionName]) {
                     cache[collectionName] = cache[collectionName].filter((item) => String(item.id) !== String(documentId));
                 }
-                deleteDoc(doc(db, "artifacts", appId, "public", "data", collectionName, documentId));
+                vigilarGuardado(deleteDoc(doc(db, "artifacts", appId, "public", "data", collectionName, documentId)));
             }
         };
 
@@ -782,7 +813,7 @@
                         if (msg.includes("operation-not-allowed")) msg = "Debes habilitar el proveedor 'Anónimo' en Firebase Auth.";
                         else if (msg.includes("Missing or insufficient permissions") || msg.includes("permission-denied")) msg = "Las reglas de Firestore están bloqueando el acceso.";
                         
-                        errorEl.innerHTML = `<b>Fallo de conexión Firebase:</b><br>${msg}`;
+                        errorEl.innerHTML = `<b>Fallo de conexión Firebase:</b><br>${esc(msg)}`;
                         errorEl.classList.remove("hidden");
                     }
                     return;
@@ -869,7 +900,7 @@
                 }
                 listEl.innerHTML = userNotifs.map((notif) => `
                     <div class="notif-item ${notif.read ? "" : "unread"}">
-                        ${notif.message}
+                        ${esc(notif.message)}
                         <div class="text-xs text-gray mt-1">${new Date(notif.date).toLocaleString()}</div>
                     </div>
                 `).join("");
@@ -1022,7 +1053,7 @@
                 this.showModal(`
                     <div class="text-center p-4">
                         <h3 class="mb-4 font-bold text-xl text-text">Mensaje</h3>
-                        <p class="mb-6 text-gray">${message}</p>
+                        <p class="mb-6 text-gray">${esc(message)}</p>
                         <div class="flex justify-center">
                             <button class="btn btn-primary w-full sm:w-auto px-8" onclick="window.UI.closeModal()">Entendido</button>
                         </div>
@@ -1145,7 +1176,7 @@
 
                         teacherStatsHtml += `
                             <tr>
-                                <td><strong>${teacher.name}</strong></td>
+                                <td><strong>${esc(teacher.name)}</strong></td>
                                 <td><span class="badge badge-primary">${teacherCourseIds.length}</span></td>
                                 <td><span class="badge badge-success">${uniqueStudents.size}</span></td>
                             </tr>
@@ -1214,9 +1245,9 @@
                         if (student && course) {
                             html += `
                                 <tr>
-                                    <td>${student.name}</td>
-                                    <td>${course.name}</td>
-                                    <td>${progress.intentos || 1}</td>
+                                    <td>${esc(student.name)}</td>
+                                    <td>${esc(course.name)}</td>
+                                    <td>${esc(progress.intentos || 1)}</td>
                                     <td>
                                         <button class="btn btn-sm btn-success w-full sm:w-auto" onclick="window.AdminViews.authorizeExam('${progress.id}', '${student.id}')">
                                             Autorizar Intento
@@ -1272,8 +1303,8 @@
                         
                     html += `
                         <tr>
-                            <td>${student.name}</td>
-                            <td>${student.document}</td>
+                            <td>${esc(student.name)}</td>
+                            <td>${esc(student.document)}</td>
                             <td>${roleBadge}</td>
                             <td>${statusBadge}</td>
                             <td><span class="badge badge-primary">${studentEnrollments} asignados</span></td>
@@ -1318,7 +1349,7 @@
                             <label>Filtrar cursos por Docente</label>
                             <select id="teacher-filter" class="form-control" onchange="window.AdminViews.filterCoursesByTeacher(this.value)">
                                 <option value="">Todos los cursos</option>
-                                ${teachers.map(t => `<option value="${t.id}">${t.name}</option>`).join("")}
+                                ${teachers.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join("")}
                             </select>
                         </div>
                     `;
@@ -1335,8 +1366,8 @@
                                     const safeName = c.name || "Curso no especificado";
                                     const cTeachers = getCourseTeachers(c.id).join(",");
                                     return `
-                                    <label class="flex items-center gap-2 mb-1 cursor-pointer text-sm font-normal text-text course-checkbox-label" data-teachers="${cTeachers}">
-                                        <input type="checkbox" name="assign_courses" value="${c.id}" ${userEnrollments.includes(String(c.id)) ? "checked" : ""}> ${safeName}
+                                    <label class="flex items-center gap-2 mb-1 cursor-pointer text-sm font-normal text-text course-checkbox-label" data-teachers="${esc(cTeachers)}">
+                                        <input type="checkbox" name="assign_courses" value="${c.id}" ${userEnrollments.includes(String(c.id)) ? "checked" : ""}> ${esc(safeName)}
                                     </label>
                                     `;
                                 }).join("")}
@@ -1351,15 +1382,15 @@
                     <form onsubmit="event.preventDefault(); window.AdminViews.saveUser(this, ${userId ? `'${userId}'` : "null"})">
                         <div class="form-group">
                             <label>Nombre</label>
-                            <input type="text" name="name" class="form-control" value="${user?.name || ""}" required>
+                            <input type="text" name="name" class="form-control" value="${esc(user?.name || "")}" required>
                         </div>
                         <div class="form-group">
                             <label>Cédula</label>
-                            <input type="text" name="document" class="form-control" value="${user?.document || ""}" required>
+                            <input type="text" name="document" class="form-control" value="${esc(user?.document || "")}" required>
                         </div>
                         <div class="form-group">
                             <label>Correo (Opcional)</label>
-                            <input type="email" name="email" class="form-control" value="${user?.email || ""}">
+                            <input type="email" name="email" class="form-control" value="${esc(user?.email || "")}">
                         </div>
                         <div class="form-group">
                             <label>${user ? "Nueva Contraseña (dejar vacío para no cambiar)" : "Contraseña"}</label>
@@ -1510,18 +1541,18 @@
                     const cDesc = course.description || "Sin descripción";
                     const cNameShort = cName.length >= 2 ? cName.substring(0, 2).toUpperCase() : "CU";
                     
-                    const placeholderImg = `https://via.placeholder.com/300x160/f9fafb/6b7280?text=${encodeURIComponent(cNameShort)}`;
+                    const placeholderImg = `https://via.placeholder.com/300x160/f9fafb/6b7280?text=${encodeURIComponent(cNameShort).replace(/'/g, "%27")}`;
                     const imgHtml = course.imageUrl 
-                        ? `<img src="${course.imageUrl}" alt="Portada" onerror="this.onerror=null; this.src='${placeholderImg}'">` 
-                        : `<span class="font-bold opacity-50" style="font-size: 2.5rem;">${cNameShort}</span>`;
+                        ? `<img src="${enlaceSeguro(course.imageUrl)}" alt="Portada" onerror="this.onerror=null; this.src='${placeholderImg}'">` 
+                        : `<span class="font-bold opacity-50" style="font-size: 2.5rem;">${esc(cNameShort)}</span>`;
                         
                     html += `
                         <div class="course-card">
                             <div class="course-img">${imgHtml}</div>
                             <div class="course-body">
                                 <div>
-                                    <h4 class="course-title">${cName}</h4>
-                                    <p class="text-sm text-gray mb-2">${cDesc.length > 50 ? cDesc.substring(0, 50) + "..." : cDesc}</p>
+                                    <h4 class="course-title">${esc(cName)}</h4>
+                                    <p class="text-sm text-gray mb-2">${esc(cDesc.length > 50 ? cDesc.substring(0, 50) + "..." : cDesc)}</p>
                                     <span class="badge badge-primary">${contentCount} Módulos</span>
                                 </div>
                                 <div class="${gridClass}">
@@ -1567,23 +1598,23 @@
                     <form id="course-form" onsubmit="event.preventDefault(); window.AdminViews.saveCourse(this, ${courseId ? `'${courseId}'` : "null"})">
                         <div class="form-group">
                             <label>Nombre del Curso</label>
-                            <input type="text" name="name" class="form-control" value="${course?.name || ""}" required>
+                            <input type="text" name="name" class="form-control" value="${esc(course?.name || "")}" required>
                         </div>
                         <div class="form-group">
                             <label>Descripción</label>
-                            <textarea name="desc" class="form-control" rows="3" required>${course?.description || ""}</textarea>
+                            <textarea name="desc" class="form-control" rows="3" required>${esc(course?.description || "")}</textarea>
                         </div>
                         <div class="form-group">
                             <label>Horas del Curso</label>
-                            <input type="number" name="hours" class="form-control" value="${course?.hours || 48}" required min="1">
+                            <input type="number" name="hours" class="form-control" value="${esc(course?.hours || 48)}" required min="1">
                         </div>
                         <div class="form-group">
                             <label>Imagen de Portada (Obligatorio, JPG/PNG, Max 2MB)</label>
                             <input type="file" name="imageFile" class="form-control" accept=".jpg, .jpeg, .png" onchange="window.AdminViews.previewImage(event)" ${existingImgUrl ? "" : "required"}>
-                            <input type="hidden" name="existingImageUrl" value="${existingImgUrl}">
+                            <input type="hidden" name="existingImageUrl" value="${esc(existingImgUrl)}">
                             <div id="image-preview-container" class="mt-2 text-sm text-gray" style="${existingImgUrl ? "display:block;" : "display:none;"}">
                                 Vista previa:<br>
-                                <img id="image-preview" src="${existingImgUrl}" class="w-full mt-2 rounded" style="height:160px; object-fit: cover;">
+                                <img id="image-preview" src="${esc(existingImgUrl)}" class="w-full mt-2 rounded" style="height:160px; object-fit: cover;">
                             </div>
                         </div>
                         <div class="flex justify-between mt-4 flex-wrap gap-2">
@@ -1657,7 +1688,7 @@
                     <div class="text-center p-4">
                         <svg class="icon mx-auto mb-4 text-danger" style="width: 50px; height:50px;" viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>
                         <h3 class="mb-2 text-danger font-bold text-xl">¡Advertencia Crítica!</h3>
-                        <p class="mb-4 text-gray">¿Estás seguro de que deseas eliminar el curso <strong>"${cName}"</strong>?</p>
+                        <p class="mb-4 text-gray">¿Estás seguro de que deseas eliminar el curso <strong>"${esc(cName)}"</strong>?</p>
                         <div class="flex justify-center gap-4 mt-6 mobile-stack">
                             <button class="btn btn-secondary w-full" onclick="window.UI.closeModal()">Cancelar</button>
                             <button class="btn btn-danger w-full" id="confirm-delete-btn" onclick="window.AdminViews.deleteCourse('${courseId}')">Eliminar Curso</button>
@@ -1696,7 +1727,7 @@
 
                 let html = `
                     <div class="flex justify-between items-center mb-4 mobile-stack">
-                        <h3 class="truncate w-full sm:w-auto">Auditoría: ${course.name}</h3>
+                        <h3 class="truncate w-full sm:w-auto">Auditoría: ${esc(course.name)}</h3>
                         <button class="btn btn-secondary w-full sm:w-auto" onclick="window.Router.navigate('admin-courses')">Volver</button>
                     </div>
                     <div class="card flex-col gap-6" style="box-sizing:border-box;">
@@ -1710,12 +1741,12 @@
                 contents.forEach((content, idx) => {
                     html += `
                         <div class="p-4 mb-4 border rounded" style="border-color: var(--border);">
-                            <div class="font-bold mb-3">${idx + 1}. ${content.title} <span class="badge badge-secondary ml-2">${content.type}</span></div>
+                            <div class="font-bold mb-3">${idx + 1}. ${esc(content.title)} <span class="badge badge-secondary ml-2">${esc(content.type)}</span></div>
                     `;
 
                     if (content.type === 'video' || content.type === 'pdf') {
                         html += `
-                            <a href="${content.url}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
+                            <a href="${enlaceSeguro(content.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
                                 Ver ${content.type === 'video' ? 'Video' : 'Documento PDF'}
                             </a>
                         `;
@@ -1724,16 +1755,16 @@
                         if (!workshopExam || !workshopExam.questions || workshopExam.questions.length === 0) {
                             html += `<p class="text-warning text-sm mt-2 font-bold">No hay preguntas configuradas para este taller.</p>`;
                         } else {
-                            html += `<div><p class="font-semibold text-sm mb-2">Preguntas del Taller (Puntaje exigido: ${workshopExam.passScore}%):</p>`;
+                            html += `<div><p class="font-semibold text-sm mb-2">Preguntas del Taller (Puntaje exigido: ${esc(workshopExam.passScore)}%):</p>`;
                             workshopExam.questions.forEach((q, qIdx) => {
                                 html += `
                                     <div class="mb-3 pl-4 border-l-2" style="border-color: var(--primary);">
-                                        <p class="text-sm font-semibold">${qIdx + 1}. ${q.q}</p>
+                                        <p class="text-sm font-semibold">${qIdx + 1}. ${esc(q.q)}</p>
                                         <ul class="text-sm text-gray mt-1 ml-4" style="list-style-type: disc;">
                                 `;
                                 q.options.forEach((opt, optIdx) => {
                                     const isCorrect = q.correctIdx === optIdx;
-                                    html += `<li class="${isCorrect ? 'text-success font-bold' : ''}">${opt} ${isCorrect ? ' ✓ (Respuesta Correcta)' : ''}</li>`;
+                                    html += `<li class="${isCorrect ? 'text-success font-bold' : ''}">${esc(opt)} ${isCorrect ? ' ✓ (Respuesta Correcta)' : ''}</li>`;
                                 });
                                 html += `</ul></div>`;
                             });
@@ -1752,17 +1783,17 @@
                 } else {
                     html += `
                         <div class="p-4 border rounded bg-bg" style="border-color: var(--border);">
-                            <p class="font-semibold mb-4">Puntaje mínimo para aprobar: ${finalExam.passScore}%</p>
+                            <p class="font-semibold mb-4">Puntaje mínimo para aprobar: ${esc(finalExam.passScore)}%</p>
                     `;
                     finalExam.questions.forEach((q, qIdx) => {
                         html += `
                             <div class="mb-3 pl-4 border-l-2" style="border-color: var(--primary);">
-                                <p class="text-sm font-semibold">${qIdx + 1}. ${q.q}</p>
+                                <p class="text-sm font-semibold">${qIdx + 1}. ${esc(q.q)}</p>
                                 <ul class="text-sm text-gray mt-1 ml-4" style="list-style-type: disc;">
                         `;
                         q.options.forEach((opt, optIdx) => {
                             const isCorrect = q.correctIdx === optIdx;
-                            html += `<li class="${isCorrect ? 'text-success font-bold' : ''}">${opt} ${isCorrect ? ' ✓ (Respuesta Correcta)' : ''}</li>`;
+                            html += `<li class="${isCorrect ? 'text-success font-bold' : ''}">${esc(opt)} ${isCorrect ? ' ✓ (Respuesta Correcta)' : ''}</li>`;
                         });
                         html += `</ul></div>`;
                     });
@@ -1810,7 +1841,7 @@
 
                 let html = `
                     <div class="flex justify-between items-center mb-4 mobile-stack">
-                        <h3 class="truncate w-full sm:w-auto">Curso: ${cName}</h3>
+                        <h3 class="truncate w-full sm:w-auto">Curso: ${esc(cName)}</h3>
                         <button class="btn btn-secondary w-full sm:w-auto" onclick="window.Router.navigate('admin-courses')">Volver</button>
                     </div>
                     <div class="course-view-layout">
@@ -1830,7 +1861,7 @@
                     html += `
                         <div class="content-item mobile-stack">
                             <span class="mb-2 w-full flex items-center gap-2">
-                                <strong>${idx + 1}.</strong> ${content.title} <span class="badge badge-secondary ml-2">${content.type === 'taller' ? 'Taller' : content.type}</span>
+                                <strong>${idx + 1}.</strong> ${esc(content.title)} <span class="badge badge-secondary ml-2">${esc(content.type === 'taller' ? 'Taller' : content.type)}</span>
                             </span>
                             <div class="flex gap-2 w-full sm:w-auto items-center">
                                 <div class="flex gap-1 mr-2 rounded" style="background: var(--bg); padding: 4px; border-radius: 8px;">
@@ -1898,7 +1929,7 @@
                     <form onsubmit="event.preventDefault(); window.AdminViews.saveContent(this, '${courseId}', ${contentId ? `'${contentId}'` : "null"})">
                         <div class="form-group">
                             <label>Título</label>
-                            <input type="text" name="title" class="form-control" value="${content?.title || ""}" required>
+                            <input type="text" name="title" class="form-control" value="${esc(content?.title || "")}" required>
                         </div>
                         <div class="form-group">
                             <label>Tipo</label>
@@ -1910,12 +1941,12 @@
                         </div>
                         <div class="form-group" id="url-input-group" style="${!isPdf && !isTaller ? 'display:block;' : 'display:none;'}">
                             <label>URL del Video (YouTube)</label>
-                            <input type="url" name="url" id="content-url" class="form-control" value="${!isPdf && !isTaller ? existingUrl : ''}" ${!isPdf && !isTaller ? "required" : ""} placeholder="https://www.youtube.com/watch?v=...">
+                            <input type="url" name="url" id="content-url" class="form-control" value="${esc(!isPdf && !isTaller ? existingUrl : '')}" ${!isPdf && !isTaller ? "required" : ""} placeholder="https://www.youtube.com/watch?v=...">
                         </div>
                         <div class="form-group" id="file-input-group" style="${isPdf ? 'display:block;' : 'display:none;'}">
                             <label>Subir Archivo PDF</label>
                             <input type="file" name="file" id="content-file" class="form-control" accept="application/pdf" ${isPdf && existingUrl ? "" : (!isPdf && !isTaller ? "" : "required")}>
-                            <input type="hidden" name="existingUrl" id="existing-content-url" value="${existingUrl}">
+                            <input type="hidden" name="existingUrl" id="existing-content-url" value="${esc(existingUrl)}">
                             ${isPdf && existingUrl ? '<div class="mt-2 text-sm text-gray">Archivo actual cargado. Sube uno nuevo para reemplazarlo.</div>' : ''}
                         </div>
                         <div class="flex justify-between mt-4 flex-wrap gap-2">
@@ -1969,7 +2000,7 @@
                     window.Router.navigate("admin-course-detail", { id: courseId });
                 } catch (error) {
                     console.error("Error al guardar contenido:", error);
-                    window.UI.showAlert("<b>Error:</b><br><br>" + error.message);
+                    window.UI.showAlert("Error: " + error.message);
                     if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = "Reintentar"; }
                 }
             },
@@ -2016,11 +2047,11 @@
                                 <strong>Pregunta ${idx + 1}</strong>
                                 <button type="button" class="btn btn-danger btn-sm" onclick="window.tempExam.questions.splice(${idx}, 1); window.AdminViews.refreshExamBuilder()" title="Eliminar Pregunta">Eliminar</button>
                             </div>
-                            <input type="text" class="form-control mb-3" value="${q.q}" onchange="window.tempExam.questions[${idx}].q = this.value" placeholder="Texto de la pregunta" required>
+                            <input type="text" class="form-control mb-3" value="${esc(q.q)}" onchange="window.tempExam.questions[${idx}].q = this.value" placeholder="Texto de la pregunta" required>
                             ${q.options.map((opt, optIdx) => `
                                 <div class="flex items-center gap-3 mb-2 flex-wrap">
                                     <input type="radio" name="correct_${idx}" ${q.correctIdx === optIdx ? "checked" : ""} onchange="window.tempExam.questions[${idx}].correctIdx = ${optIdx}" required style="transform:scale(1.2);">
-                                    <input type="text" class="form-control flex-1 min-w-[200px]" value="${opt}" onchange="window.tempExam.questions[${idx}].options[${optIdx}] = this.value" placeholder="Opción ${optIdx + 1}" required>
+                                    <input type="text" class="form-control flex-1 min-w-[200px]" value="${esc(opt)}" onchange="window.tempExam.questions[${idx}].options[${optIdx}] = this.value" placeholder="Opción ${optIdx + 1}" required>
                                 </div>
                             `).join("")}
                         </div>
@@ -2031,7 +2062,7 @@
                         <form onsubmit="event.preventDefault(); window.AdminViews.saveExam('${courseId}', ${contentId ? `'${contentId}'` : 'null'})">
                             <div class="form-group">
                                 <label>Puntaje mínimo para aprobar (%)</label>
-                                <input type="number" id="exam-score" class="form-control" value="${window.tempExam.passScore}" min="1" max="100" required>
+                                <input type="number" id="exam-score" class="form-control" value="${esc(window.tempExam.passScore)}" min="1" max="100" required>
                             </div>
                             <div id="questions-container">${questionsHtml}</div>
                             <button type="button" class="btn btn-outline w-full mb-4" onclick="window.AdminViews.addTempQuestion()">Agregar Pregunta</button>
@@ -2129,8 +2160,8 @@
                                 <label class="text-xs text-primary font-bold">IMAGEN DEL DIPLOMA (LOGO PRINCIPAL)</label>
                                 <div class="form-group mb-0 mt-2">
                                     <input type="file" name="logofile" class="form-control mb-2" accept="image/png, image/jpeg">
-                                    <input type="hidden" name="logoimg" value="${val('logoimg') || ''}">
-                                    ${val('logoimg') ? `<img src="${val('logoimg')}" style="height:45px; object-fit:contain; background:#fff; padding:4px; border-radius:6px; border:1px solid var(--border);">` : ''}
+                                    <input type="hidden" name="logoimg" value="${esc(val('logoimg') || '')}">
+                                    ${val('logoimg') ? `<img src="${esc(val('logoimg'))}" style="height:45px; object-fit:contain; background:#fff; padding:4px; border-radius:6px; border:1px solid var(--border);">` : ''}
                                 </div>
                             </div>
 
@@ -2140,38 +2171,38 @@
                                     ${cfg.qrimg ? `<span class="text-xs text-danger cursor-pointer font-semibold" onclick="this.closest('form').elements.qrimg.value=''; document.getElementById('qr-preview-box').style.display='none';">Quitar QR</span>` : ''}
                                 </div>
                                 <input type="file" name="qrfile" class="form-control mb-2" accept="image/png, image/jpeg">
-                                <input type="hidden" name="qrimg" value="${cfg.qrimg || ''}">
+                                <input type="hidden" name="qrimg" value="${esc(cfg.qrimg || '')}">
                                 <div id="qr-preview-box" style="${cfg.qrimg ? 'display:block;' : 'display:none;'}" class="mb-2">
-                                    <img src="${cfg.qrimg || ''}" style="height:45px; object-fit:contain; background:#fff; padding:4px; border-radius:6px; border:1px solid var(--border);">
+                                    <img src="${esc(cfg.qrimg || '')}" style="height:45px; object-fit:contain; background:#fff; padding:4px; border-radius:6px; border:1px solid var(--border);">
                                 </div>
                                 <div class="mt-2">
                                     <div class="flex justify-between text-xs text-gray font-semibold mb-1">
                                         <span>TAMAÑO (%)</span>
-                                        <span id="qr-size-lbl">${val('qrSize')} mm</span>
+                                        <span id="qr-size-lbl">${esc(val('qrSize'))} mm</span>
                                     </div>
-                                    <input type="range" name="qrSize" min="15" max="55" value="${val('qrSize')}" class="w-full" style="accent-color: var(--primary);" oninput="document.getElementById('qr-size-lbl').textContent = this.value + ' mm'">
+                                    <input type="range" name="qrSize" min="15" max="55" value="${esc(val('qrSize'))}" class="w-full" style="accent-color: var(--primary);" oninput="document.getElementById('qr-size-lbl').textContent = this.value + ' mm'">
                                 </div>
                                 <div class="flex gap-3 mt-2">
                                     <div class="flex-1">
                                         <div class="flex justify-between text-xs text-gray font-semibold mb-1">
                                             <span>MOVER ↔ (X)</span>
-                                            <span id="qr-x-lbl">${val('qrX')}</span>
+                                            <span id="qr-x-lbl">${esc(val('qrX'))}</span>
                                         </div>
-                                        <input type="range" name="qrX" min="180" max="270" value="${val('qrX')}" class="w-full" style="accent-color: var(--primary);" oninput="document.getElementById('qr-x-lbl').textContent = this.value">
+                                        <input type="range" name="qrX" min="180" max="270" value="${esc(val('qrX'))}" class="w-full" style="accent-color: var(--primary);" oninput="document.getElementById('qr-x-lbl').textContent = this.value">
                                     </div>
                                     <div class="flex-1">
                                         <div class="flex justify-between text-xs text-gray font-semibold mb-1">
                                             <span>MOVER ↕ (Y)</span>
-                                            <span id="qr-y-lbl">${val('qrY')}</span>
+                                            <span id="qr-y-lbl">${esc(val('qrY'))}</span>
                                         </div>
-                                        <input type="range" name="qrY" min="5" max="60" value="${val('qrY')}" class="w-full" style="accent-color: var(--primary);" oninput="document.getElementById('qr-y-lbl').textContent = this.value">
+                                        <input type="range" name="qrY" min="5" max="60" value="${esc(val('qrY'))}" class="w-full" style="accent-color: var(--primary);" oninput="document.getElementById('qr-y-lbl').textContent = this.value">
                                     </div>
                                 </div>
                             </div>
 
                             <div class="p-4 rounded border" style="background: var(--bg); border-color: var(--border);">
                                 <div class="flex justify-between items-center mb-2 flex-wrap gap-2">
-                                    <label class="text-xs font-bold text-text" style="text-transform: uppercase;">MARCA DE AGUA (FONDO PDF <span id="wm-grid-title">${currentGrid.toUpperCase()}</span>)</label>
+                                    <label class="text-xs font-bold text-text" style="text-transform: uppercase;">MARCA DE AGUA (FONDO PDF <span id="wm-grid-title">${esc(currentGrid.toUpperCase())}</span>)</label>
                                     <select name="wmGrid" class="form-control" style="width: auto; min-height: 36px; padding: 4px 12px; font-size: 0.85rem;" onchange="document.getElementById('wm-grid-title').textContent = this.value.toUpperCase(); document.getElementById('wm-custom-dims').style.display = this.value === 'custom' ? 'flex' : 'none';">
                                         <option value="7x6" ${currentGrid === '7x6' ? 'selected' : ''}>Cuadrícula 7x6 (Todo el PDF)</option>
                                         <option value="6x5" ${currentGrid === '6x5' ? 'selected' : ''}>Cuadrícula 6x5 (Todo el PDF)</option>
@@ -2187,45 +2218,45 @@
                                 <div id="wm-custom-dims" class="gap-2 mb-3 mt-2" style="display: ${currentGrid === 'custom' ? 'flex' : 'none'};">
                                     <div class="flex-1">
                                         <label class="text-xs text-gray">Columnas (Horizontal)</label>
-                                        <input type="number" name="wmCols" class="form-control" min="1" max="15" value="${val('wmCols')}">
+                                        <input type="number" name="wmCols" class="form-control" min="1" max="15" value="${esc(val('wmCols'))}">
                                     </div>
                                     <div class="flex-1">
                                         <label class="text-xs text-gray">Filas (Vertical)</label>
-                                        <input type="number" name="wmRows" class="form-control" min="1" max="15" value="${val('wmRows')}">
+                                        <input type="number" name="wmRows" class="form-control" min="1" max="15" value="${esc(val('wmRows'))}">
                                     </div>
                                 </div>
 
                                 <div class="p-3 bg-white rounded border mb-3" style="border-color: var(--border);">
                                     <div class="flex justify-between items-center mb-1">
                                         <span class="text-xs font-bold text-gray">INTENSIDAD / VISIBILIDAD</span>
-                                        <span id="wm-opacity-val" class="text-xs font-bold text-primary">${val('wmOpacity')}%</span>
+                                        <span id="wm-opacity-val" class="text-xs font-bold text-primary">${esc(val('wmOpacity'))}%</span>
                                     </div>
-                                    <input type="range" name="wmOpacity" min="1" max="100" value="${val('wmOpacity')}" class="w-full" style="accent-color: var(--primary); cursor: pointer;" oninput="document.getElementById('wm-opacity-val').textContent = this.value + '%'">
+                                    <input type="range" name="wmOpacity" min="1" max="100" value="${esc(val('wmOpacity'))}" class="w-full" style="accent-color: var(--primary); cursor: pointer;" oninput="document.getElementById('wm-opacity-val').textContent = this.value + '%'">
                                 </div>
 
                                 <label class="text-xs text-gray block mb-1">Subir Imagen de Marca de Agua (Por defecto usa el Logo FUNETEC)</label>
                                 <input type="file" name="bgfile" class="form-control mb-2" accept="image/png, image/jpeg">
-                                <input type="hidden" name="bgimg" value="${val('bgimg') || ''}">
+                                <input type="hidden" name="bgimg" value="${esc(val('bgimg') || '')}">
                                 <div class="flex items-center justify-between gap-2">
-                                    ${val('bgimg') ? `<img src="${val('bgimg')}" id="wm-img-preview" style="height:40px; object-fit:contain; background:#fff; padding:4px; border-radius:6px; border:1px solid var(--border);">` : ''}
+                                    ${val('bgimg') ? `<img src="${esc(val('bgimg'))}" id="wm-img-preview" style="height:40px; object-fit:contain; background:#fff; padding:4px; border-radius:6px; border:1px solid var(--border);">` : ''}
                                     <button type="button" class="btn btn-outline btn-sm text-xs" onclick="this.closest('form').elements.bgimg.value = this.closest('form').elements.logoimg.value || '${defs.logoimg}'; const p = document.getElementById('wm-img-preview'); if(p) p.src = this.closest('form').elements.bgimg.value;">Usar Logo Principal</button>
                                 </div>
                             </div>
 
                             <div>
                                 <label class="text-xs text-primary font-bold">ENCABEZADOS</label>
-                                <input type="text" name="h1" class="form-control mb-2" value="${val('h1')}" placeholder="Línea 1">
-                                <input type="text" name="h2" class="form-control mb-2" value="${val('h2')}" placeholder="Línea 2">
-                                <input type="text" name="sh1" class="form-control mb-2" value="${val('sh1')}" placeholder="Subtítulo 1">
-                                <input type="text" name="sh2" class="form-control" value="${val('sh2')}" placeholder="Subtítulo 2">
+                                <input type="text" name="h1" class="form-control mb-2" value="${esc(val('h1'))}" placeholder="Línea 1">
+                                <input type="text" name="h2" class="form-control mb-2" value="${esc(val('h2'))}" placeholder="Línea 2">
+                                <input type="text" name="sh1" class="form-control mb-2" value="${esc(val('sh1'))}" placeholder="Subtítulo 1">
+                                <input type="text" name="sh2" class="form-control" value="${esc(val('sh2'))}" placeholder="Subtítulo 2">
                             </div>
                             
                             <div>
                                 <label class="text-xs text-primary font-bold">CUERPO</label>
-                                <input type="text" name="constar" class="form-control mb-2" value="${val('constar')}" placeholder="Texto constancia">
-                                <input type="text" name="aprobo" class="form-control mb-2" value="${val('aprobo')}" placeholder="Texto aprobación">
-                                <input type="text" name="duracion" class="form-control mb-2" value="${val('duracion')}" placeholder="Ej: Con una duración de ( {horas} horas).">
-                                <input type="text" name="vigencia" class="form-control" value="${val('vigencia')}" placeholder="Vigencia">
+                                <input type="text" name="constar" class="form-control mb-2" value="${esc(val('constar'))}" placeholder="Texto constancia">
+                                <input type="text" name="aprobo" class="form-control mb-2" value="${esc(val('aprobo'))}" placeholder="Texto aprobación">
+                                <input type="text" name="duracion" class="form-control mb-2" value="${esc(val('duracion'))}" placeholder="Ej: Con una duración de ( {horas} horas).">
+                                <input type="text" name="vigencia" class="form-control" value="${esc(val('vigencia'))}" placeholder="Vigencia">
                             </div>
                             
                             <div>
@@ -2233,23 +2264,23 @@
                                 <div class="flex gap-2 mb-2 items-center flex-wrap">
                                     <div class="flex-1 w-full min-w-[200px]">
                                         <input type="file" name="f1file" class="form-control mb-1" accept="image/png, image/jpeg">
-                                        <input type="hidden" name="f1img" value="${val('f1img') || ''}">
-                                        ${val('f1img') ? `<img src="${val('f1img')}" style="height:40px; object-fit:contain;">` : ''}
+                                        <input type="hidden" name="f1img" value="${esc(val('f1img') || '')}">
+                                        ${val('f1img') ? `<img src="${esc(val('f1img'))}" style="height:40px; object-fit:contain;">` : ''}
                                     </div>
                                     <div class="flex-1 flex gap-2 w-full min-w-[200px]">
-                                        <input type="text" name="f1n" class="form-control" value="${val('f1n')}" placeholder="Nombre 1">
-                                        <input type="text" name="f1r" class="form-control" value="${val('f1r')}" placeholder="Cargo 1">
+                                        <input type="text" name="f1n" class="form-control" value="${esc(val('f1n'))}" placeholder="Nombre 1">
+                                        <input type="text" name="f1r" class="form-control" value="${esc(val('f1r'))}" placeholder="Cargo 1">
                                     </div>
                                 </div>
                                 <div class="flex gap-2 items-center flex-wrap mt-4">
                                     <div class="flex-1 w-full min-w-[200px]">
                                         <input type="file" name="f2file" class="form-control mb-1" accept="image/png, image/jpeg">
-                                        <input type="hidden" name="f2img" value="${val('f2img') || ''}">
-                                        ${val('f2img') ? `<img src="${val('f2img')}" style="height:40px; object-fit:contain;">` : ''}
+                                        <input type="hidden" name="f2img" value="${esc(val('f2img') || '')}">
+                                        ${val('f2img') ? `<img src="${esc(val('f2img'))}" style="height:40px; object-fit:contain;">` : ''}
                                     </div>
                                     <div class="flex-1 flex gap-2 w-full min-w-[200px]">
-                                        <input type="text" name="f2n" class="form-control" value="${val('f2n')}" placeholder="Nombre 2">
-                                        <input type="text" name="f2r" class="form-control" value="${val('f2r')}" placeholder="Cargo 2">
+                                        <input type="text" name="f2n" class="form-control" value="${esc(val('f2n'))}" placeholder="Nombre 2">
+                                        <input type="text" name="f2r" class="form-control" value="${esc(val('f2r'))}" placeholder="Cargo 2">
                                     </div>
                                 </div>
                             </div>
@@ -2257,11 +2288,11 @@
                             <div>
                                 <label class="text-xs text-primary font-bold">PIE DE PÁGINA (CONTACTO Y SITIO WEB)</label>
                                 <div class="flex gap-2 flex-wrap mb-2">
-                                    <input type="text" name="ft1" class="form-control flex-1 min-w-[150px]" value="${val('ft1')}" placeholder="Email">
-                                    <input type="text" name="ft2" class="form-control flex-1 min-w-[150px]" value="${val('ft2')}" placeholder="Dirección">
-                                    <input type="text" name="ft3" class="form-control flex-1 min-w-[150px]" value="${val('ft3')}" placeholder="Teléfono">
+                                    <input type="text" name="ft1" class="form-control flex-1 min-w-[150px]" value="${esc(val('ft1'))}" placeholder="Email">
+                                    <input type="text" name="ft2" class="form-control flex-1 min-w-[150px]" value="${esc(val('ft2'))}" placeholder="Dirección">
+                                    <input type="text" name="ft3" class="form-control flex-1 min-w-[150px]" value="${esc(val('ft3'))}" placeholder="Teléfono">
                                 </div>
-                                <input type="text" name="web" class="form-control" value="${val('web')}" placeholder="Ej: Para Validación del titulo ingresar a: www.funetec.com.co">
+                                <input type="text" name="web" class="form-control" value="${esc(val('web'))}" placeholder="Ej: Para Validación del titulo ingresar a: www.funetec.com.co">
                             </div>
                         </div>
                         <div class="flex justify-between mt-4 pt-4 border-t flex-wrap gap-2">
@@ -2406,9 +2437,9 @@
                         
                         html += `
                             <tr>
-                                <td>${student.name}</td>
-                                <td>${course.name}</td>
-                                <td><span class="font-bold">${cert.score}%</span></td>
+                                <td>${esc(student.name)}</td>
+                                <td>${esc(course.name)}</td>
+                                <td><span class="font-bold">${esc(cert.score)}%</span></td>
                                 <td><span class="badge ${badgeClass}">${statusText}</span></td>
                                 <td>
                                     <div class="flex gap-2 flex-wrap">
@@ -2417,8 +2448,8 @@
                                             <button class="btn btn-sm btn-success" title="Aprobar" onclick="window.AdminViews.updateCertStatus('${cert.id}', 'approved')">Aprobar</button>
                                             <button class="btn btn-sm btn-danger" title="Rechazar" onclick="window.AdminViews.updateCertStatus('${cert.id}', 'rejected')">Rechazar</button>
                                         ` : cert.status === "approved" ? `
-                                            <button class="btn btn-sm btn-primary" title="Editar Certificado" onclick="window.AdminViews.openEditCertModal('${cert.id}', '${student.name.replace(/'/g, "\\\\'")}', '${course.name.replace(/'/g, "\\\\'")}')">Editar</button>
-                                            <button class="btn btn-sm btn-secondary" title="Descargar" onclick="window.StudentViews.viewDiploma('${course.name.replace(/'/g, "\\\\'")}', '${student.name.replace(/'/g, "\\\\'")}', '${cert.id}')">Descargar</button>
+                                            <button class="btn btn-sm btn-primary" title="Editar Certificado" onclick="window.AdminViews.openEditCertModal('${cert.id}')">Editar</button>
+                                            <button class="btn btn-sm btn-secondary" title="Descargar" onclick="window.StudentViews.viewDiploma('${cert.id}')">Descargar</button>
                                         ` : ""}
                                     </div>
                                 </td>
@@ -2442,15 +2473,15 @@
                 const recentResult = results[0];
                 const detailsHtml = recentResult.details.map((d, idx) => `
                     <div class="mb-4 p-4 rounded border ${d.esCorrecta ? "bg-bg border-success" : "border-danger"}" style="background: ${d.esCorrecta ? "var(--bg)" : "#fef2f2"}; border-left-width: 4px;">
-                        <p class="font-semibold mb-2 text-text">${idx + 1}. ${d.pregunta}</p>
-                        <p class="text-sm text-gray">Respuesta Usuario: <span class="font-semibold ${d.esCorrecta ? "text-success" : "text-danger"}">${d.respuestaUsuario}</span></p>
-                        ${d.esCorrecta ? "" : `<p class="text-sm text-gray">Respuesta Correcta: <span class="font-semibold text-success">${d.respuestaCorrecta}</span></p>`}
+                        <p class="font-semibold mb-2 text-text">${idx + 1}. ${esc(d.pregunta)}</p>
+                        <p class="text-sm text-gray">Respuesta Usuario: <span class="font-semibold ${d.esCorrecta ? "text-success" : "text-danger"}">${esc(d.respuestaUsuario)}</span></p>
+                        ${d.esCorrecta ? "" : `<p class="text-sm text-gray">Respuesta Correcta: <span class="font-semibold text-success">${esc(d.respuestaCorrecta)}</span></p>`}
                     </div>
                 `).join("");
                 
                 window.UI.showModal(`
                     <h3 class="mb-4">Detalle del Examen</h3>
-                    <p class="mb-2"><strong>Puntaje Obtenido:</strong> <span class="font-bold text-primary">${recentResult.score}%</span></p>
+                    <p class="mb-2"><strong>Puntaje Obtenido:</strong> <span class="font-bold text-primary">${esc(recentResult.score)}%</span></p>
                     <p class="mb-4 text-gray text-sm"><strong>Fecha de presentación:</strong> ${new Date(recentResult.date).toLocaleString()}</p>
                     <div style="max-height: 400px; overflow-y: auto; padding-right:10px;">
                         ${detailsHtml}
@@ -2460,28 +2491,28 @@
                     </div>
                 `);
             },
-            openEditCertModal: function(certId, defaultName, defaultCourse) {
+            openEditCertModal: function(certId) {
                 const cert = window.DB.get("certificates").find((c) => String(c.id) === String(certId));
                 if (!cert) return;
                 
-                const nameToShow = cert.overrideName || defaultName;
-                const courseToShow = cert.overrideCourse || defaultCourse;
-                const dateToShow = cert.overrideDate || new Date().toISOString().split("T")[0];
+                const nameToShow = cert.overrideName || window.DB.get("users").find((u) => String(u.id) === String(cert.studentId))?.name;
+                const courseToShow = cert.overrideCourse || window.DB.get("courses").find((c) => String(c.id) === String(cert.courseId))?.name;
+                const dateToShow = cert.overrideDate || fechaLocal(cert.approvedAt ? new Date(cert.approvedAt) : new Date());
                 
                 window.UI.showModal(`
                     <h3 class="mb-4">Editar Datos Impresos del Certificado</h3>
                     <form onsubmit="event.preventDefault(); window.AdminViews.saveCertEdits('${certId}', this)">
                         <div class="form-group">
                             <label>Nombre a mostrar</label>
-                            <input type="text" name="name" class="form-control" value="${nameToShow}" required>
+                            <input type="text" name="name" class="form-control" value="${esc(nameToShow)}" required>
                         </div>
                         <div class="form-group">
                             <label>Curso a mostrar</label>
-                            <input type="text" name="course" class="form-control" value="${courseToShow}" required>
+                            <input type="text" name="course" class="form-control" value="${esc(courseToShow)}" required>
                         </div>
                         <div class="form-group">
                             <label>Fecha de Emisión</label>
-                            <input type="date" name="date" class="form-control" value="${dateToShow}" required>
+                            <input type="date" name="date" class="form-control" value="${esc(dateToShow)}" required>
                         </div>
                         <div class="flex justify-between mt-4 flex-wrap gap-2">
                             <button type="button" class="btn btn-secondary w-full sm:w-auto" onclick="window.UI.closeModal()">Cancelar</button>
@@ -2500,7 +2531,10 @@
                 window.Router.navigate("admin-certs");
             },
             updateCertStatus: function(certId, status) {
-                window.DB.update("certificates", certId, { status: status });
+                // Se guarda la fecha de aprobación para que el certificado imprima siempre la misma.
+                window.DB.update("certificates", certId, status === "approved"
+                    ? { status: status, approvedAt: new Date().toISOString() }
+                    : { status: status });
                 const cert = window.DB.get("certificates").find((c) => String(c.id) === String(certId));
                 
                 if (cert && status === "rejected") {
@@ -2604,9 +2638,9 @@
                         if (student && course) {
                             html += `
                                 <tr>
-                                    <td>${student.name}</td>
-                                    <td>${course.name}</td>
-                                    <td>${progress.intentos || 1}</td>
+                                    <td>${esc(student.name)}</td>
+                                    <td>${esc(course.name)}</td>
+                                    <td>${esc(progress.intentos || 1)}</td>
                                     <td>
                                         <button class="btn btn-sm btn-success w-full sm:w-auto" onclick="window.AdminViews.authorizeExam('${progress.id}', '${student.id}')">
                                             Autorizar Intento
@@ -2654,17 +2688,17 @@
                             const cName = course.name || "Curso no especificado";
                             const cNameShort = cName.length >= 2 ? cName.substring(0, 2).toUpperCase() : "CU";
                             
-                            const placeholderImg = `https://via.placeholder.com/300x160/f9fafb/6b7280?text=${encodeURIComponent(cNameShort)}`;
+                            const placeholderImg = `https://via.placeholder.com/300x160/f9fafb/6b7280?text=${encodeURIComponent(cNameShort).replace(/'/g, "%27")}`;
                             const imgHtml = course.imageUrl 
-                                ? `<img src="${course.imageUrl}" alt="Portada" onerror="this.onerror=null; this.src='${placeholderImg}'">` 
-                                : `<span class="font-bold opacity-50" style="font-size: 2.5rem;">${cNameShort}</span>`;
+                                ? `<img src="${enlaceSeguro(course.imageUrl)}" alt="Portada" onerror="this.onerror=null; this.src='${placeholderImg}'">` 
+                                : `<span class="font-bold opacity-50" style="font-size: 2.5rem;">${esc(cNameShort)}</span>`;
                                 
                             html += `
                                 <div class="course-card">
                                     <div class="course-img">${imgHtml}</div>
                                     <div class="course-body">
                                         <div>
-                                            <h4 class="course-title">${cName}</h4>
+                                            <h4 class="course-title">${esc(cName)}</h4>
                                             <div class="progress-container">
                                                 <div class="progress-bar" style="width: ${percentage}%"></div>
                                             </div>
@@ -2751,7 +2785,7 @@
                     } else if (isFailedOrRejected) {
                         examHtml = `
                             <p class="mb-4 text-danger font-bold">
-                                ${isCertRejected ? "Tu certificado fue rechazado." : `Intento fallido. Tienes ${progress.intentos || 1} intento(s) registrados.`}
+                                ${isCertRejected ? "Tu certificado fue rechazado." : `Intento fallido. Tienes ${esc(progress.intentos || 1)} intento(s) registrados.`}
                             </p>
                             <div class="action-grid cols-1 m-0 p-0 border-none w-full">
                                 <button class="btn-card warning" onclick="window.StudentViews.requestExamRepeat('${courseId}')">
@@ -2786,10 +2820,10 @@
                 let mainHtml = `
                     <div class="mb-4">
                         <div class="flex justify-between items-center mb-2 mobile-stack">
-                            <h2 class="font-bold text-text" style="font-size: 1.5rem;">${cName}</h2>
+                            <h2 class="font-bold text-text" style="font-size: 1.5rem;">${esc(cName)}</h2>
                             <button class="btn btn-secondary w-full sm:w-auto" onclick="window.Router.navigate('student-dashboard')">Volver</button>
                         </div>
-                        <p class="text-gray mb-4" style="font-size: 1rem; line-height: 1.6;">${cDesc}</p>
+                        <p class="text-gray mb-4" style="font-size: 1rem; line-height: 1.6;">${esc(cDesc)}</p>
                         <div class="progress-container mb-2" style="height: 12px;">
                             <div class="progress-bar bg-success" style="width: ${percentage}%;"></div>
                         </div>
@@ -2827,7 +2861,7 @@
                                 return `
                                     <div class="content-item ${currentContent && String(currentContent.id) === String(c.id) ? "active" : ""} ${isCompleted ? "completed" : ""}"
                                          onclick="window.StudentViews.changeContent('${courseId}', '${c.id}', event)">
-                                        <span class="title">${idx + 1}. ${c.title}</span>
+                                        <span class="title">${idx + 1}. ${esc(c.title)}</span>
                                         ${isCompleted ? `<span class="flex text-success">${window.Icons.check}</span>` : ""}
                                     </div>
                                 `;
@@ -2869,7 +2903,7 @@
             },
             generatePlayerHtml: function(content, courseId, progress) {
                 if (content.type === "video") {
-                    const ytRegex = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/\s]{11})/i;
+                    const ytRegex = /(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([\w-]{11})/i;
                     const match = content.url.match(ytRegex);
                     const videoId = match ? match[1] : null;
                     
@@ -2882,7 +2916,7 @@
                             </div>
                         `;
                     }
-                    return `<div class="video-wrapper"><iframe src="${content.url}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`;
+                    return `<div class="video-wrapper"><iframe src="${enlaceSeguro(content.url)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen></iframe></div>`;
                 }
                 
                 if (content.type === "taller") {
@@ -2912,7 +2946,7 @@
                         <svg class="icon mx-auto mb-4" style="width: 60px; height: 60px; color: var(--danger);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
                         <h3 class="mb-2">Documento de Lectura (PDF)</h3>
                         <p class="text-gray mb-6 max-w-lg mx-auto">Haz clic en el botón inferior para abrir el documento en una nueva pestaña. Podrás visualizarlo a pantalla completa o descargarlo en tu dispositivo.</p>
-                        <a href="${content.url}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg w-full sm:w-auto px-8">Abrir / Descargar Documento</a>
+                        <a href="${enlaceSeguro(content.url)}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-lg w-full sm:w-auto px-8">Abrir / Descargar Documento</a>
                     </div>
                 `;
             },
@@ -2941,15 +2975,15 @@
                 container.innerHTML = `
                     <div class="w-full text-left">
                         <h3 class="mb-2 text-center font-bold">Resolviendo Taller</h3>
-                        <p class="text-gray text-sm text-center mb-4 border-b pb-3">Puntaje mínimo requerido: <strong>${window.tempWorkshop.passScore}%</strong></p>
+                        <p class="text-gray text-sm text-center mb-4 border-b pb-3">Puntaje mínimo requerido: <strong>${esc(window.tempWorkshop.passScore)}%</strong></p>
                         <form id="workshop-form" onsubmit="event.preventDefault(); window.StudentViews.submitWorkshop('${courseId}', '${contentId}')">
                             ${window.tempWorkshop.questions.map((q, idx) => `
                                 <div class="mb-4 p-4 bg-bg rounded">
-                                    <h4 class="mb-2 text-text">${idx + 1}. ${q.q}</h4>
+                                    <h4 class="mb-2 text-text">${idx + 1}. ${esc(q.q)}</h4>
                                     ${q.options.map((opt, oIdx) => `
                                         <label class="mb-2 flex items-center gap-2 cursor-pointer text-gray">
                                             <input type="radio" name="wq_${idx}" value="${oIdx}" required style="transform: scale(1.2);">
-                                            <span>${opt}</span>
+                                            <span>${esc(opt)}</span>
                                         </label>
                                     `).join("")}
                                 </div>
@@ -3024,8 +3058,7 @@
                 if (progress && !completedIds.includes(String(contentId))) {
                     const newIds = [...completedIds, String(contentId)];
                     window.DB.update("progress", progress.id, { 
-                        completedContentIds: newIds, 
-                        estadoExamen: "pendiente" 
+                        completedContentIds: newIds
                     });
                 }
                 
@@ -3037,7 +3070,17 @@
                     if(mainContent) mainContent.scrollTo({ top: 0, behavior: 'smooth' });
                 }, 50);
             },
+            // Mismas condiciones con las que la vista del curso ofrece el examen.
+            puedePresentar: function(courseId) {
+                const mio = (x) => String(x.studentId) === String(window.State.currentUser.id) && String(x.courseId) === String(courseId);
+                const estado = window.DB.get("progress").find(mio)?.estadoExamen || "pendiente";
+                return estado === "habilitado" || (estado === "pendiente" && !window.DB.get("certificates").some(mio));
+            },
             renderExam: function(container, courseId) {
+                if (!window.StudentViews.puedePresentar(courseId)) {
+                    window.Router.navigate("student-course", { id: courseId });
+                    return window.UI.showAlert("No tienes un intento disponible para este examen.");
+                }
                 const exam = window.DB.get("exams").find((e) => String(e.courseId) === String(courseId) && !e.contentId);
                 const course = window.DB.get("courses").find((c) => String(c.id) === String(courseId));
                 
@@ -3060,19 +3103,19 @@
                 let html = `
                     <div class="card mx-auto max-w-lg w-full overflow-x-hidden" style="box-sizing:border-box;">
                         <div class="flex justify-between items-center mb-4 mobile-stack">
-                            <h3 class="m-0">Evaluación: ${course?.name || "Curso"}</h3>
+                            <h3 class="m-0">Evaluación: ${esc(course?.name || "Curso")}</h3>
                             <button class="btn btn-secondary w-full sm:w-auto" onclick="window.Router.navigate('student-course', {id: '${courseId}'})">Volver</button>
                         </div>
-                        <p class="text-gray mb-4 border-b pb-4">Puntaje mínimo para aprobar: <strong>${window.tempStudentExam.passScore}%</strong></p>
+                        <p class="text-gray mb-4 border-b pb-4">Puntaje mínimo para aprobar: <strong>${esc(window.tempStudentExam.passScore)}%</strong></p>
 
                         <form id="exam-form" onsubmit="event.preventDefault(); window.StudentViews.submitExam('${courseId}')">
                             ${window.tempStudentExam.questions.map((q, idx) => `
                                 <div class="mb-6 p-4 bg-bg rounded">
-                                    <h4 class="mb-3 text-text">${idx + 1}. ${q.q}</h4>
+                                    <h4 class="mb-3 text-text">${idx + 1}. ${esc(q.q)}</h4>
                                     ${q.options.map((opt, oIdx) => `
                                         <div class="mb-2 flex items-center gap-2 cursor-pointer text-gray">
                                             <input type="radio" name="q_${idx}" value="${oIdx}" required style="transform: scale(1.2);">
-                                            <span style="word-break:break-word;">${opt}</span>
+                                            <span style="word-break:break-word;">${esc(opt)}</span>
                                         </div>
                                     `).join("")}
                                 </div>
@@ -3085,6 +3128,10 @@
                 container.innerHTML = html;
             },
             submitExam: function(courseId) {
+                if (!window.StudentViews.puedePresentar(courseId)) {
+                    window.Router.navigate("student-course", { id: courseId });
+                    return window.UI.showAlert("No tienes un intento disponible para este examen.");
+                }
                 const submitBtn = document.getElementById("submit-exam-btn");
                 if (submitBtn) {
                     submitBtn.disabled = true;
@@ -3178,7 +3225,7 @@
                     modalHtml += `
                         <div class="p-4 mb-4 rounded" style="background: #fee2e2;">
                             <h4 class="text-danger">No Aprobado</h4>
-                            <p>Necesitas al menos ${window.tempStudentExam.passScore}% para aprobar.</p>
+                            <p>Necesitas al menos ${esc(window.tempStudentExam.passScore)}% para aprobar.</p>
                         </div>
                         <div class="action-grid cols-1">
                             <button class="btn-card secondary" onclick="window.UI.closeModal(); window.Router.navigate('student-course', {id: '${courseId}'})">
@@ -3189,6 +3236,7 @@
                 }
                 
                 modalHtml += `</div>`;
+                window.Router.navigate("student-course", { id: courseId });
                 window.UI.showModal(modalHtml);
             },
             renderCerts: function(container) {
@@ -3215,14 +3263,12 @@
                     if (course) {
                         const badgeClass = cert.status === "pending" ? "badge-warning" : cert.status === "approved" ? "badge-success" : "badge-danger";
                         const statusText = cert.status === "pending" ? "En revisión" : cert.status === "approved" ? "Aprobado" : "Rechazado";
-                        const safeCourseName = (course.name || "Curso").replace(/'/g, "\\'");
-                        const safeStudentName = (window.State.currentUser.name || "Estudiante").replace(/'/g, "\\'");
                         const progress = window.DB.get("progress").find((p) => String(p.studentId) === studentId && String(p.courseId) === String(course.id));
                         
                         let actionHtml = '<span class="text-xs text-gray">En espera de aprobación</span>';
                         if (cert.status === "approved") {
                             actionHtml = `
-                                <button class="btn btn-primary btn-sm" onclick="window.StudentViews.viewDiploma('${safeCourseName}', '${safeStudentName}', '${cert.id}')">
+                                <button class="btn btn-primary btn-sm" onclick="window.StudentViews.viewDiploma('${cert.id}')">
                                     Descargar Certificado
                                 </button>
                             `;
@@ -3246,8 +3292,8 @@
                         
                         html += `
                             <tr>
-                                <td><strong>${course.name}</strong></td>
-                                <td>${cert.score}%</td>
+                                <td><strong>${esc(course.name)}</strong></td>
+                                <td>${esc(cert.score)}%</td>
                                 <td><span class="badge ${badgeClass}">${statusText}</span></td>
                                 <td>${actionHtml}</td>
                             </tr>
@@ -3258,7 +3304,7 @@
                 html += `</tbody></table></div>`;
                 container.innerHTML = html;
             },
-            viewDiploma: function(courseName, studentName, certId) {
+            viewDiploma: function(certId) {
                 window.UI.showModal(`
                     <div class="text-center p-6">
                         <h3 class="mb-2 font-bold text-primary">Generando Certificado PDF...</h3>
@@ -3270,13 +3316,14 @@
                 const student = cert ? window.DB.get("users").find((u) => String(u.id) === String(cert.studentId)) : window.State.currentUser;
                 const course = cert ? window.DB.get("courses").find((c) => String(c.id) === String(cert.courseId)) : null;
 
-                const fName = (cert?.overrideName || studentName || student?.name || "Estudiante").toUpperCase();
-                const fCourse = (cert?.overrideCourse || courseName || course?.name || "Curso").toUpperCase();
+                const fName = (cert?.overrideName || student?.name || "Estudiante").toUpperCase();
+                const fCourse = (cert?.overrideCourse || course?.name || "Curso").toUpperCase();
                 const docId = student?.document || "N/A";
                 const cHours = course?.hours || 48;
 
                 const months = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
-                let dObj = new Date();
+                // Los aprobados antes de este cambio no tienen fecha guardada: usan la de hoy.
+                let dObj = cert?.approvedAt ? new Date(cert.approvedAt) : new Date();
                 if (cert?.overrideDate) {
                     const parts = cert.overrideDate.split("-");
                     if (parts.length === 3) {
@@ -3575,7 +3622,7 @@
                                 let msg = err.message || "Error al conectar.";
                                 if (msg.includes("operation-not-allowed")) msg = "Habilita Auth Anónimo en Firebase.";
                                 else if (msg.includes("permission-denied") || msg.includes("Missing or insufficient permissions")) msg = "Faltan permisos en Reglas de Firestore.";
-                                errorEl.innerHTML = `<b>Atención:</b> ${msg}`;
+                                errorEl.innerHTML = `<b>Atención:</b> ${esc(msg)}`;
                                 errorEl.classList.remove("hidden");
                             }
                         }
