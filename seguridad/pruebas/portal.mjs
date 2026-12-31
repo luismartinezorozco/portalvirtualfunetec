@@ -56,6 +56,7 @@ const errores = [];
 before(async () => {
   apaga = await arrancaServidor();
   await db.recursiveDelete(db.collection('artifacts'));
+  await db.recursiveDelete(db.collection('migracion'));
   const { users } = await servidor.auth().listUsers();
   if (users.length) await servidor.auth().deleteUsers(users.map((u) => u.uid));
   const lote = db.batch();
@@ -118,6 +119,7 @@ test('la migracion informa sin escribir y detecta bloqueos', async () => {
   const antes = await migrar(servidor);
   assert.deepEqual([antes.usuarios, antes.matriculas, antes.progresosNuevos, antes.aplicado], [6, 3, 1, false]);
   assert.deepEqual(antes.bloqueos, []);
+  assert.equal(antes.lecturasPorVisita, Object.values(ANTIGUOS).flatMap(Object.keys).length);
   assert.equal(antes.avisos.length, 2);
   assert.equal((await col('profiles').get()).size, 0);
   assert.equal((await servidor.auth().listUsers()).users.length, 0);
@@ -144,6 +146,31 @@ test('la migracion crea lo nuevo, no cambia lo antiguo y se puede repetir', asyn
   assert.equal((await lee('courses', 'c1')).hasFinalExam, true);
   assert.equal((await col('progress').get()).size, 2);
   assert.equal((await servidor.auth().listUsers()).users.length, 6);
+});
+
+test('repetir la migracion recoge claves cambiadas y usuarios eliminados, hasta la final', async () => {
+  const entra = async (uid, clave) => (await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=x', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email: (await servidor.auth().getUser(uid)).email, password: clave }),
+  })).ok;
+  await col('users').doc('ido').set({ name: 'Ido', document: '77', password: 'clave-ido', role: 'admin' });
+  await migrar(servidor, { aplicar: true });
+  assert.equal(await entra('ido', 'clave-ido'), true);
+
+  // Se elimina, se registra otra vez con la misma cedula, y Ana cambia su clave.
+  await col('users').doc('ido').delete();
+  await col('users').doc('ido2').set({ name: 'Ido', document: '77', password: 'clave-ido', role: 'student' });
+  await col('users').doc('ana').update({ password: 'clave-ana-2' });
+  await migrar(servidor, { aplicar: true });
+  await assert.rejects(servidor.auth().getUser('ido'));
+  assert.equal(await lee('profiles', 'ido'), undefined);
+  assert.deepEqual([await entra('ido2', 'clave-ido'), await entra('ana', 'clave-ana'), await entra('ana', 'clave-ana-2')], [true, false, true]);
+
+  await col('users').doc('ido2').delete();
+  await col('users').doc('ana').update({ password: 'clave-ana' });
+  assert.equal((await migrar(servidor, { aplicar: true, final: true })).aplicado, true);
+  const otra = await migrar(servidor, { aplicar: true });
+  assert.deepEqual([otra.aplicado, otra.bloqueos.length], [false, 1]);
 });
 
 test('acceso: rechaza claves malas y cuentas inactivas, y limpia la clave guardada', async () => {

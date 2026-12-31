@@ -42,7 +42,7 @@ export async function arrancaServidor() {
   const deno = fileURLToPath(new URL('node_modules/.bin/deno', raiz));
   const proceso = spawn(deno, ['run', '--allow-net', '--allow-env', 'supabase/functions/portal/index.ts'], {
     cwd: raiz, stdio: ['ignore', 'ignore', 'inherit'], detached: true,
-    env: { ...process.env, SIMULADOR: 'si', SUPABASE_URL: 'http://127.0.0.1:5998', SUPABASE_SERVICE_ROLE_KEY: CLAVE },
+    env: { ...process.env, SIMULADOR: 'si', SUPABASE_URL: 'http://127.0.0.1:5998', SUPABASE_SECRET_KEYS: JSON.stringify({ default: CLAVE }) },
   });
   const apaga = () => {
     try { process.kill(-proceso.pid); } catch { /* ya termino */ }

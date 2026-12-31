@@ -1,9 +1,12 @@
 // Crea las cuentas, perfiles y matriculas nuevas a partir de los datos actuales.
 // No borra ni cambia "users" ni "enrollments": el portal anterior sigue funcionando.
-// Se puede ejecutar varias veces.
+// Se puede repetir mientras se use el portal anterior: cuentas, claves y perfiles
+// vuelven a quedar como en el. La ultima vez, el dia del cambio, se agrega --final:
+// desde entonces no se puede repetir, porque borraria lo hecho en el portal nuevo.
 //
 //   node migracion/migrar.js --proyecto=ID              solo informa, no escribe
 //   node migracion/migrar.js --proyecto=ID --aplicar    escribe
+//   node migracion/migrar.js --proyecto=ID --aplicar --final
 import { randomBytes, scryptSync } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import admin from 'firebase-admin';
@@ -12,7 +15,7 @@ import { correoDeAcceso } from '../supabase/functions/portal/cuenta.js';
 const RAIZ = 'artifacts/funetec-lms/public/data';
 const SCRYPT = { N: 16384, r: 8, p: 1 };
 
-export async function migrar(app, { aplicar = false } = {}) {
+export async function migrar(app, { aplicar = false, final = false } = {}) {
   const db = app.firestore();
   const auth = app.auth();
   const col = (c) => db.collection(`${RAIZ}/${c}`);
@@ -20,8 +23,10 @@ export async function migrar(app, { aplicar = false } = {}) {
   const [usuarios, matriculas, cursos, examenes, progresos, certificados] = await Promise.all(
     ['users', 'enrollments', 'courses', 'exams', 'progress', 'certificates'].map(lee));
 
+  const cierre = db.doc('migracion/estado'); // las reglas no permiten verlo ni cambiarlo
   // Los informes usan ID, no nombres ni cedulas.
   const bloqueos = [];
+  if ((await cierre.get()).exists) bloqueos.push('la migración final ya se hizo: repetirla borraría lo hecho en el portal nuevo');
   const avisos = [];
   const porCorreo = new Map();
   for (const u of usuarios) {
@@ -62,19 +67,33 @@ export async function migrar(app, { aplicar = false } = {}) {
   const conProgreso = new Set(progresos.map((p) => `${p.studentId}_${p.courseId}`));
   const progresosNuevos = [...validas].filter(([k, m]) => rol(usuarioPorId.get(m.studentId)) === 'student' && !conProgreso.has(k));
   const conExamen = [...new Set(examenes.filter((e) => !e.contentId && cursoIds.has(e.courseId)).map((e) => e.courseId))];
+  // El portal anterior descarga todo esto en cada visita. El plan gratuito incluye 50.000 lecturas al dia.
+  const cuentas = await Promise.all(['users', 'courses', 'contents', 'exams', 'enrollments', 'progress', 'certificates',
+    'exam_results', 'notifications', 'cert_config'].map(async (c) => (await col(c).count().get()).data().count));
+  const lecturasPorVisita = cuentas.reduce((a, b) => a + b, 0);
   const informe = {
     usuarios: usuarios.length, matriculas: validas.size, progresosNuevos: progresosNuevos.length,
-    cursosConExamen: conExamen.length, avisos, bloqueos, aplicado: false,
+    cursosConExamen: conExamen.length, lecturasPorVisita, avisos, bloqueos, aplicado: false,
   };
   if (!aplicar || bloqueos.length) return informe;
+
+  // Quien fue eliminado del portal anterior pierde tambien la cuenta nueva. Va primero,
+  // para liberar su cedula por si se volvio a registrar.
+  for (const p of await lee('profiles')) if (!usuarioPorId.has(p.id)) {
+    await auth.deleteUser(p.id).catch((e) => { if (e.code !== 'auth/user-not-found') throw e; });
+    await col('profiles').doc(p.id).delete();
+  }
 
   for (const u of usuarios) {
     const cuenta = { email: correoDeAcceso(u.document), displayName: u.name || '', disabled: u.active === false };
     const existe = await auth.getUser(u.id).catch((e) => { if (e.code === 'auth/user-not-found') return null; throw e; });
-    if (existe) await auth.updateUser(u.id, cuenta); // conserva la contrasena que ya tenga
-    else if (u.password.length >= 6) await auth.createUser({ uid: u.id, ...cuenta, password: u.password });
+    if (u.password.length >= 6) {
+      if (existe) await auth.updateUser(u.id, { ...cuenta, password: u.password });
+      else await auth.createUser({ uid: u.id, ...cuenta, password: u.password });
+    }
     else {
       // createUser rechaza claves cortas; importar su resumen cifrado si se permite.
+      if (existe) await auth.deleteUser(u.id); // importar no reemplaza una cuenta
       const salt = randomBytes(16);
       const r = await auth.importUsers([{
         uid: u.id, ...cuenta, passwordSalt: salt, passwordHash: scryptSync(u.password, salt, 64, SCRYPT),
@@ -101,6 +120,7 @@ export async function migrar(app, { aplicar = false } = {}) {
 
   // Retira matriculas de una migracion anterior que ya no existan.
   for (const m of await lee('memberships')) if (!validas.has(m.id)) await col('memberships').doc(m.id).delete();
+  if (final) await cierre.set({ final: new Date().toISOString() });
   return { ...informe, aplicado: true };
 }
 
@@ -108,7 +128,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const projectId = process.argv.find((a) => a.startsWith('--proyecto='))?.split('=')[1];
   if (!projectId) { console.error('Indica el proyecto: --proyecto=ID'); process.exit(1); }
   const app = admin.initializeApp({ projectId, credential: admin.credential.applicationDefault() });
-  const informe = await migrar(app, { aplicar: process.argv.includes('--aplicar') });
+  const informe = await migrar(app, {
+    aplicar: process.argv.includes('--aplicar'), final: process.argv.includes('--final'),
+  });
   console.log(JSON.stringify(informe, null, 2));
   console.log(informe.aplicado ? 'Migración aplicada.' : 'No se escribió nada.');
   if (informe.bloqueos.length) process.exitCode = 1;

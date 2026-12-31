@@ -96,6 +96,9 @@ cerradas las del portal nuevo. `firestore.rules` son las definitivas.
   que tiene más permisos. Nunca la guardes en el repositorio ni la envíes por chat.
 - **Depósito `cursos`:** quitar la política que permite subir archivos sin sesión,
   y limitar los tipos a PDF, JPG y PNG.
+- **Registro de cuentas:** en Authentication, desactivar el acceso anónimo e impedir
+  que los visitantes creen o eliminen cuentas. Una cuenta creada así no tiene perfil
+  y no ve nada, pero podría ocupar la cédula de otra persona.
 - **Cloudinary:** desactivar el *preset* `ml_default_funetec`. Las imágenes nuevas
   van a Supabase; las existentes siguen en Cloudinary, así que no borres esa cuenta.
 
@@ -120,9 +123,12 @@ Sin `--aplicar` solo informa.
 Se detiene si hay cédulas repetidas o vacías, usuarios sin contraseña, ningún
 administrador activo o la clave inicial del administrador en uso.
 
-Si se repite, conserva la contraseña de las cuentas ya creadas y reemplaza
-perfiles y matrículas por los datos antiguos: no la repitas después de abrir el
-portal nuevo.
+Mientras se use el portal actual se puede repetir: cuentas, contraseñas, perfiles
+y matrículas vuelven a quedar como en él, y se retira a quien ya no exista. El día
+del cambio, la última ejecución lleva `--aplicar --final` y bloquea las siguientes,
+que borrarían lo hecho en el portal nuevo.
+
+`migracion/respaldo.js` guarda y restaura una copia de la base.
 
 ## Límites de estas pruebas
 
