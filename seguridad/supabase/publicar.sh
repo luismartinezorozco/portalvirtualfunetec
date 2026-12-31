@@ -11,7 +11,8 @@ cd "$(dirname "$0")/.."
 supa() { npx --no-install supabase "$@" --project-ref "$SUPABASE"; }
 
 echo "1/4 Comprobando el acceso a Supabase..."
-SECRETOS=$(supa secrets list)
+SECRETOS=$(supa secrets list 2>&1) || {
+  printf '%s\n' "$SECRETOS" "No se pudo entrar a Supabase. Inicia sesion con: npx supabase login"; exit 1; }
 
 if grep -qw FIREBASE_CUENTA <<< "$SECRETOS"; then
   echo "2/4 Supabase ya tiene la clave de Firebase: no se crea otra."
