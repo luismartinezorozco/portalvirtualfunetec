@@ -85,8 +85,9 @@ Se entra solo con la cédula, convertida en un correo interno por
 ## Reglas de transición
 
 `firestore.transicion.rules` es para el portal actual, hasta publicar el nuevo.
-Exige sesión de Firebase, permite solo las colecciones que usa hoy y mantiene
-cerradas las del portal nuevo. `firestore.rules` son las definitivas.
+Exige sesión de Firebase, permite solo las colecciones que usa hoy y protege los
+perfiles y matrículas del portal nuevo, para poder probarlo a la vez
+(`npm run test:convivencia`). `firestore.rules` son las definitivas.
 
 ## Configuración necesaria al publicar (fase 4)
 

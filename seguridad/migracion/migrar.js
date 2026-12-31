@@ -76,6 +76,7 @@ export async function migrar(app, { aplicar = false, final = false } = {}) {
     cursosConExamen: conExamen.length, lecturasPorVisita, avisos, bloqueos, aplicado: false,
   };
   if (!aplicar || bloqueos.length) return informe;
+  await auth.listUsers(1); // si falta permiso para gestionar cuentas, falla antes de escribir
 
   // Quien fue eliminado del portal anterior pierde tambien la cuenta nueva. Va primero,
   // para liberar su cedula por si se volvio a registrar.
@@ -127,6 +128,7 @@ export async function migrar(app, { aplicar = false, final = false } = {}) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const projectId = process.argv.find((a) => a.startsWith('--proyecto='))?.split('=')[1];
   if (!projectId) { console.error('Indica el proyecto: --proyecto=ID'); process.exit(1); }
+  process.env.GOOGLE_CLOUD_QUOTA_PROJECT ??= projectId; // Cloud Shell usa la cuenta de la persona
   const app = admin.initializeApp({ projectId, credential: admin.credential.applicationDefault() });
   const informe = await migrar(app, {
     aplicar: process.argv.includes('--aplicar'), final: process.argv.includes('--final'),
