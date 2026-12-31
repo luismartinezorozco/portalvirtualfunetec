@@ -11,13 +11,26 @@ git -C portal pull -q
 npm install --silent --no-fund --no-audit supabase@2.122.1 firebase-admin@13.10.0
 npx --no-install supabase telemetry disable > /dev/null 2>&1 || true
 
+# Lee sin mostrar el texto: cada letra se ve como un asterisco.
+leer_token() {
+  local letra
+  TOKEN=''
+  while IFS= read -rsn1 letra; do
+    case $letra in
+      '') break ;; # Enter
+      $'\x7f' | $'\b') [ -z "$TOKEN" ] || { TOKEN=${TOKEN%?}; printf '\b \b'; } ;;
+      [[:alnum:]_-]) TOKEN+=$letra; printf '*' ;;
+    esac
+  done
+  echo
+}
+
 while true; do
-  echo
-  read -rsp "PEGA AQUI EL TOKEN NUEVO Y PULSA ENTER (no se vera nada): " TOKEN
-  echo
-  TOKEN=$(tr -d '[:space:]' <<< "$TOKEN")
-  if [[ $TOKEN == sbp_* ]]; then break; fi
-  echo "Eso no es el token: debe empezar por sbp_. Copialo otra vez en Supabase."
+  printf '\nPega aqui el token (veras asteriscos) y pulsa Enter:\n> '
+  leer_token
+  if [[ $TOKEN =~ ^sbp_[A-Za-z0-9_-]{20,}$ ]]; then break; fi
+  if [ -z "$TOKEN" ]; then echo "No llego nada. Haz clic en esta ventana y pega con clic derecho > Pegar."
+  else echo "Eso no es el token completo: debe empezar por sbp_. Copialo otra vez en Supabase."; fi
 done
 echo "Token recibido."
 export SUPABASE_ACCESS_TOKEN=$TOKEN
