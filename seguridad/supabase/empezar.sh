@@ -1,15 +1,27 @@
 #!/usr/bin/env bash
 # Instala lo necesario en Google Cloud Shell, pide el token de Supabase y publica
 # el servidor. Se puede repetir desde cero. El token no se muestra ni se guarda.
+# Con --renovar anula primero las claves de Firebase del servidor y crea otra.
 set -euo pipefail
 clear 2> /dev/null || true
+if [ "${1:-}" = --renovar ]; then
+  export RENOVAR=1
+  P=funetec-equalsby-oficial
+  C=portal-servidor@$P.iam.gserviceaccount.com
+  echo "Anulando las claves anteriores del servidor..."
+  CLAVES=$(gcloud iam service-accounts keys list --iam-account="$C" --project="$P" --managed-by=user --format='value(name.basename())')
+  for k in $CLAVES; do gcloud iam service-accounts keys delete "$k" --iam-account="$C" --project="$P" --quiet; done
+  QUEDAN=$(gcloud iam service-accounts keys list --iam-account="$C" --project="$P" --managed-by=user --format='value(name.basename())')
+  [ -z "$QUEDAN" ] || { echo "No se pudieron anular todas las claves."; exit 1; }
+  echo "CLAVE ANTERIOR ANULADA."
+fi
 echo "Preparando. Puede tardar un minuto y no hay que tocar nada..."
 mkdir -p ~/funetec && cd ~/funetec
 [ -f package.json ] || npm init -y > /dev/null
 [ -d portal ] || git clone -q -b claude/quirky-wright-mam80r https://github.com/luismartinezorozco/portalvirtualfunetec.git portal
 git -C portal pull -q
 npm install --silent --no-fund --no-audit supabase@2.122.1 firebase-admin@13.10.0
-npx --no-install supabase telemetry disable > /dev/null 2>&1 || true
+node_modules/.bin/supabase telemetry disable > /dev/null 2>&1 || true
 
 # Lee sin mostrar el texto: cada letra se ve como un asterisco.
 leer_token() {
