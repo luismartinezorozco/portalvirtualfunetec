@@ -1,0 +1,17 @@
+rules_version = '2';
+
+// REGLAS DE TRANSICION, para el portal actual (index.html de la raiz).
+// Son un paso intermedio: las definitivas estan en firestore.rules.
+//
+// Todo lo demas queda cerrado, incluidas las colecciones del portal nuevo
+// (profiles, memberships y attempts), que solo escribe el servidor.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /artifacts/funetec-lms/public/data/{coleccion}/{id} {
+      allow read, write: if request.auth != null
+        && coleccion in ['users', 'courses', 'contents', 'exams', 'enrollments',
+          'progress', 'certificates', 'exam_results', 'notifications', 'cert_config'];
+    }
+  }
+}
