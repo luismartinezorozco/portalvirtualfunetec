@@ -331,9 +331,8 @@ test('recorrido completo entre estudiante, docente y administrador', async () =>
   await profe.locator('.modal-content button[type=submit]').click();
   await ve(profe, 'La contraseña actual es incorrecta.');
   await pulsa(profe, 'Entendido');
-  await profe.click('#profile-btn-container');
+  assert.equal(await profe.inputValue('[name=newPassword]'), 'clave-profe-2'); // no hay que escribirla otra vez
   await profe.fill('[name=currentPassword]', 'clave-profe');
-  await profe.fill('[name=newPassword]', 'clave-profe-2');
   await profe.locator('.modal-content button[type=submit]').click();
   await ve(profe, 'Contraseña actualizada exitosamente.');
   await entra('10', 'clave-profe-2');
@@ -353,5 +352,64 @@ test('recorrido completo entre estudiante, docente y administrador', async () =>
   await ana.click('#logout-btn-container');
   await ana.waitForSelector('#login-form:not(.hidden)');
   assert.deepEqual(await cache(ana, 'courses'), []);
+  assert.deepEqual(errores, []);
+});
+
+test('un toque fuera o un aviso no borran lo escrito en un formulario', async () => {
+  const p = await entra('admin@funetec.com', 'clave-admin');
+  const fuera = () => p.mouse.click(5, 300);
+  const ventanas = () => p.locator('.modal-overlay').count();
+
+  await menu(p, 'Usuarios');
+  await pulsa(p, 'Nuevo');
+  await p.fill('.modal-content [name=name]', 'Persona a medias');
+  await fuera();
+  assert.equal(await p.inputValue('.modal-content [name=name]'), 'Persona a medias');
+  await pulsa(p, 'Cancelar');
+  assert.equal(await ventanas(), 0);
+
+  // Un aviso, por ejemplo por una imagen de otro formato, queda encima del curso.
+  await menu(p, 'Cursos');
+  await pulsa(p, 'Crear Curso');
+  await p.fill('#course-form [name=name]', 'Curso a medias');
+  await p.fill('#course-form [name=desc]', 'Texto largo');
+  await p.setInputFiles('#course-form [name=imageFile]', { name: 'a.gif', mimeType: 'image/gif', buffer: Buffer.from('x') });
+  await ve(p, 'Solo se permiten formatos JPG y PNG.');
+  assert.equal(await ventanas(), 2);
+  await fuera(); // cierra solo el aviso
+  assert.equal(await ventanas(), 1);
+  await fuera();
+  assert.equal(await p.inputValue('#course-form [name=desc]'), 'Texto largo');
+
+  // Si falla el servidor tambien se conserva, con la imagen elegida, y se puede reintentar.
+  await p.setInputFiles('#course-form [name=imageFile]', { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('imagen') });
+  await p.route('http://127.0.0.1:8000/**', (r) => r.abort());
+  await pulsa(p, 'Guardar');
+  await p.locator('.aviso').waitFor();
+  await p.unroute('http://127.0.0.1:8000/**');
+  await pulsa(p, 'Entendido');
+  assert.equal(await p.inputValue('#course-form [name=name]'), 'Curso a medias');
+  // Al reintentar se envia todo. El servidor rechaza la portada porque el almacen simulado no usa https.
+  const envio = p.waitForRequest((r) => (r.postData() || '').includes('crearCurso'));
+  await pulsa(p, 'Guardar');
+  assert.match((await envio).postData(), /Curso a medias.*Texto largo/);
+  await ve(p, 'La imagen de portada no es válida.');
+  await pulsa(p, 'Entendido');
+  assert.equal(await p.inputValue('#course-form [name=desc]'), 'Texto largo');
+  await pulsa(p, 'Cancelar');
+  assert.equal(await ventanas(), 0);
+
+  // Agregar una pregunta conserva el puntaje; una ventana sin formulario si se cierra al tocar fuera.
+  await p.locator('.course-card', { hasText: 'Renovado' }).getByRole('button', { name: 'Contenido' }).click();
+  await pulsa(p, 'Editar Examen');
+  await p.fill('#exam-score', '85');
+  await pulsa(p, 'Agregar Pregunta');
+  assert.equal(await p.inputValue('#exam-score'), '85');
+  await pulsa(p, 'Cancelar');
+  await menu(p, 'Cursos');
+  await p.locator('.course-card', { hasText: 'Renovado' }).getByRole('button', { name: 'Eliminar' }).click();
+  assert.equal(await ventanas(), 1);
+  await fuera();
+  assert.equal(await ventanas(), 0);
   assert.deepEqual(errores, []);
 });
