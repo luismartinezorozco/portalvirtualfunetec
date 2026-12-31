@@ -9,10 +9,15 @@ if [ "${1:-}" = --renovar ]; then
   P=funetec-equalsby-oficial
   C=portal-servidor@$P.iam.gserviceaccount.com
   echo "Anulando las claves anteriores del servidor..."
-  CLAVES=$(gcloud iam service-accounts keys list --iam-account="$C" --project="$P" --managed-by=user --format='value(name.basename())')
-  for k in $CLAVES; do gcloud iam service-accounts keys delete "$k" --iam-account="$C" --project="$P" --quiet; done
-  QUEDAN=$(gcloud iam service-accounts keys list --iam-account="$C" --project="$P" --managed-by=user --format='value(name.basename())')
-  [ -z "$QUEDAN" ] || { echo "No se pudieron anular todas las claves."; exit 1; }
+  claves() { gcloud iam service-accounts keys list --iam-account="$C" --project="$P" --managed-by=user --format='value(name.basename())'; }
+  # Google tarda en quitar de la lista una clave ya borrada: se repite hasta que no quede ninguna.
+  for intento in {1..15}; do
+    QUEDAN=$(claves)
+    [ -n "$QUEDAN" ] || break
+    for k in $QUEDAN; do gcloud iam service-accounts keys delete "$k" --iam-account="$C" --project="$P" --quiet > /dev/null 2>&1 || true; done
+    sleep 5
+  done
+  [ -z "$QUEDAN" ] || { echo "Google aun muestra claves sin borrar. Espera unos minutos y repite."; exit 1; }
   echo "CLAVE ANTERIOR ANULADA."
 fi
 echo "Preparando. Puede tardar un minuto y no hay que tocar nada..."
