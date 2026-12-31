@@ -1,0 +1,179 @@
+rules_version = '2';
+
+// BORRADOR - NO PUBLICAR TODAVIA.
+// El portal actual (index.html) deja de funcionar con estas reglas: entra como
+// anonimo y lee la coleccion "users". Se publican en la fase 4. Ver README.md.
+//
+// Todo lo que no este permitido aqui de forma explicita queda bloqueado.
+// Las funciones del servidor (Admin SDK) no pasan por estas reglas.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /artifacts/funetec-lms/public/data {
+
+      function base() {
+        return /databases/$(database)/documents/artifacts/funetec-lms/public/data;
+      }
+
+      // ---- Quien es el usuario ----
+      // El ID de la cuenta es el mismo ID que el usuario tiene hoy en "users".
+      // Se consulta el perfil en cada peticion: desactivar a alguien es inmediato.
+      function perfil() {
+        return get(/$(base())/profiles/$(request.auth.uid)).data;
+      }
+      function activo() {
+        return request.auth != null
+          && exists(/$(base())/profiles/$(request.auth.uid))
+          && perfil().get('active', true) == true;
+      }
+      function esAdmin()      { return activo() && perfil().role == 'admin'; }
+      function esDocente()    { return activo() && perfil().role == 'docente'; }
+      function esEstudiante() { return activo() && perfil().role == 'student'; }
+
+      // ---- Relacion con el curso: memberships/{usuario}_{curso} ----
+      function pertenece(courseId) {
+        return exists(/$(base())/memberships/$(request.auth.uid + '_' + courseId));
+      }
+      function dicta(courseId)   { return esDocente() && pertenece(courseId); }
+      function gestiona(courseId) { return esAdmin() || dicta(courseId); }
+
+      // ---- Utilidades ----
+      function esPropio() { return resource.data.studentId == request.auth.uid; }
+      function soloCambia(campos) {
+        return request.resource.data.diff(resource.data).affectedKeys().hasOnly(campos);
+      }
+      function mismoCurso() {
+        return request.resource.data.courseId == resource.data.courseId;
+      }
+      function texto(valor, maximo) {
+        return valor is string && valor.size() > 0 && valor.size() <= maximo;
+      }
+
+      // Colecciones antiguas. "users" contiene contrasenas: nadie la lee.
+      match /users/{id}       { allow read, write: if false; }
+      match /enrollments/{id} { allow read, write: if false; }
+
+      // Perfiles, sin contrasena. Solo los escribe el servidor.
+      match /profiles/{userId} {
+        allow get: if activo() && (request.auth.uid == userId || esAdmin());
+        allow list: if esAdmin();
+        allow write: if false;
+      }
+
+      // Matriculas y asignacion de docentes. Solo las escribe el servidor.
+      // Incluyen nombre y cedula, para que el docente identifique a sus alumnos
+      // sin acceder a los perfiles.
+      match /memberships/{id} {
+        allow read: if activo() && (esPropio() || gestiona(resource.data.courseId));
+        allow write: if false;
+      }
+
+      match /courses/{courseId} {
+        allow get: if activo() && (esAdmin() || pertenece(courseId));
+        allow list: if esAdmin();
+        allow create: if esAdmin() && cursoValido();
+        allow update: if gestiona(courseId) && cursoValido();
+        // Eliminar arrastra notas y certificados: lo hace el servidor.
+        allow delete: if false;
+
+        function cursoValido() {
+          return texto(request.resource.data.name, 300);
+        }
+      }
+
+      match /contents/{id} {
+        allow read: if activo()
+          && (esAdmin() || pertenece(resource.data.courseId));
+        allow create: if gestiona(request.resource.data.courseId) && contenidoValido();
+        allow update: if gestiona(resource.data.courseId) && mismoCurso() && contenidoValido();
+        allow delete: if gestiona(resource.data.courseId);
+
+        function contenidoValido() {
+          let d = request.resource.data;
+          return texto(d.title, 300)
+            && d.type in ['video', 'pdf', 'taller']
+            && (d.type == 'taller' || (d.url is string && d.url.matches('https?://.*')));
+        }
+      }
+
+      // Contienen las respuestas correctas: el estudiante nunca los lee.
+      match /exams/{id} {
+        allow read: if gestiona(resource.data.courseId);
+        allow create: if gestiona(request.resource.data.courseId) && examenValido();
+        allow update: if gestiona(resource.data.courseId) && mismoCurso() && examenValido();
+        allow delete: if gestiona(resource.data.courseId);
+
+        function examenValido() {
+          let d = request.resource.data;
+          return d.passScore is number && d.passScore >= 1 && d.passScore <= 100
+            && d.questions is list && d.questions.size() > 0;
+        }
+      }
+
+      // Progreso. Lo crea el servidor, que tambien marca talleres y examenes.
+      match /progress/{id} {
+        allow read: if activo() && (esPropio() || gestiona(resource.data.courseId));
+        allow update: if completaModulo() || autorizaRepeticion();
+        allow create, delete: if false;
+
+        // El estudiante agrega un solo modulo por vez, de su curso y que no sea taller.
+        function completaModulo() {
+          let antes = resource.data.get('completedContentIds', []);
+          let despues = request.resource.data.completedContentIds;
+          let nuevo = despues[despues.size() - 1];
+          let contenido = get(/$(base())/contents/$(nuevo)).data;
+          return esEstudiante() && esPropio() && pertenece(resource.data.courseId)
+            && soloCambia(['completedContentIds'])
+            && despues is list
+            && despues.size() == antes.size() + 1
+            && despues == antes.concat([nuevo])
+            && !(nuevo in antes)
+            && contenido.courseId == resource.data.courseId
+            && contenido.type != 'taller';
+        }
+        function autorizaRepeticion() {
+          return gestiona(resource.data.courseId)
+            && soloCambia(['estadoExamen'])
+            && resource.data.estadoExamen == 'solicitado'
+            && request.resource.data.estadoExamen == 'habilitado';
+        }
+      }
+
+      // Calificaciones. Las escribe el servidor y nadie las modifica.
+      match /exam_results/{id} {
+        allow read: if gestiona(resource.data.courseId);
+        allow write: if false;
+      }
+
+      // Certificados. El servidor los crea al aprobar el examen.
+      match /certificates/{id} {
+        allow read: if activo() && (esPropio() || gestiona(resource.data.courseId));
+        allow update: if gestiona(resource.data.courseId) && (revisa() || corrigeDatos());
+        allow create, delete: if false;
+
+        function revisa() {
+          return soloCambia(['status'])
+            && resource.data.status == 'pending'
+            && request.resource.data.status in ['approved', 'rejected'];
+        }
+        function corrigeDatos() {
+          return soloCambia(['overrideName', 'overrideCourse', 'overrideDate'])
+            && resource.data.status == 'approved';
+        }
+      }
+
+      match /notifications/{id} {
+        allow read: if activo() && resource.data.userId == request.auth.uid;
+        allow update: if activo() && resource.data.userId == request.auth.uid
+          && soloCambia(['read']) && request.resource.data.read == true;
+        allow create, delete: if false;
+      }
+
+      match /cert_config/{id} {
+        allow read: if activo();
+        allow create, update: if esAdmin();
+        allow delete: if false;
+      }
+    }
+  }
+}
