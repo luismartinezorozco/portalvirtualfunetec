@@ -1,0 +1,63 @@
+rules_version = '2';
+
+// REGLAS DE TRANSICION: permiten que convivan el portal anterior y el nuevo
+// hasta terminar el cambio. Son un paso intermedio: las definitivas
+// estan en firestore.rules. Las cuentas nuevas ya quedan protegidas como en ellas.
+//
+// Todo lo que no este permitido aqui queda cerrado, incluida "attempts".
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /artifacts/funetec-lms/public/data {
+
+      // Portal anterior: exige sesion, aunque sea anonima.
+      match /{coleccion}/{id} {
+        allow read, write: if request.auth != null
+          && coleccion in ['users', 'courses', 'contents', 'exams', 'enrollments',
+            'progress', 'certificates', 'exam_results', 'notifications', 'cert_config'];
+      }
+
+      function base() {
+        return /databases/$(database)/documents/artifacts/funetec-lms/public/data;
+      }
+
+      // ---- Quien es el usuario ----
+      // El ID de la cuenta es el mismo ID que el usuario tiene hoy en "users".
+      // Se consulta el perfil en cada peticion: desactivar a alguien es inmediato.
+      function perfil() {
+        return get(/$(base())/profiles/$(request.auth.uid)).data;
+      }
+      function activo() {
+        return request.auth != null
+          && exists(/$(base())/profiles/$(request.auth.uid))
+          && perfil().get('active', true) == true;
+      }
+      function esAdmin()      { return activo() && perfil().role == 'admin'; }
+      function esDocente()    { return activo() && perfil().role == 'docente'; }
+
+      // ---- Relacion con el curso: memberships/{usuario}_{curso} ----
+      function pertenece(courseId) {
+        return exists(/$(base())/memberships/$(request.auth.uid + '_' + courseId));
+      }
+      function dicta(courseId)   { return esDocente() && pertenece(courseId); }
+      function gestiona(courseId) { return esAdmin() || dicta(courseId); }
+
+      function esPropio() { return resource.data.studentId == request.auth.uid; }
+
+      // Perfiles, sin contrasena. Solo los escribe el servidor.
+      match /profiles/{userId} {
+        allow get: if activo() && (request.auth.uid == userId || esAdmin());
+        allow list: if esAdmin();
+        allow write: if false;
+      }
+
+      // Matriculas y asignacion de docentes. Solo las escribe el servidor.
+      // Incluyen nombre y cedula, para que el docente identifique a sus alumnos
+      // sin acceder a los perfiles.
+      match /memberships/{id} {
+        allow read: if activo() && (esPropio() || gestiona(resource.data.courseId));
+        allow write: if false;
+      }
+    }
+  }
+}

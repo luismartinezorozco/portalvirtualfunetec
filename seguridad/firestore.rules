@@ -1,8 +1,7 @@
 rules_version = '2';
 
-// BORRADOR - NO PUBLICAR TODAVIA.
-// El portal actual (index.html) deja de funcionar con estas reglas: entra como
-// anonimo y lee la coleccion "users". Se publican en la fase 4. Ver README.md.
+// Reglas del portal. Se publican el dia del cambio, despues de la migracion final y
+// de poner en linea el portal nuevo: con ellas el portal anterior deja de funcionar.
 //
 // Todo lo que no este permitido aqui de forma explicita queda bloqueado.
 // Las funciones del servidor (carpeta supabase) no pasan por estas reglas.

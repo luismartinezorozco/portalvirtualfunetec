@@ -5,7 +5,8 @@
   "description": "Reglas de seguridad del portal y sus pruebas en un entorno local simulado",
   "scripts": {
     "test": "firebase emulators:exec --only auth,firestore --project demo-funetec \"node --test pruebas/*.test.js\"",
-    "test:portal": "firebase emulators:exec --only auth,firestore --project demo-funetec \"node --test pruebas/portal.mjs\""
+    "test:portal": "firebase emulators:exec --only auth,firestore --project demo-funetec \"node --test pruebas/portal.mjs\"",
+    "test:convivencia": "firebase emulators:exec --config firebase.transicion.json --only auth,firestore --project demo-funetec \"node --test pruebas/portal.mjs\""
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "^5.0.2",

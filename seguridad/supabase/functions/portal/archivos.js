@@ -16,7 +16,8 @@ export const autorizarSubida = funcion(['admin', 'docente'], async (datos, usuar
   }
   const ruta = `${DEPOSITO}/${carpeta}/${crypto.randomUUID()}.${extension}`;
   const base = `${Deno.env.get('SUPABASE_URL')}/storage/v1`;
-  const clave = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+  // Supabase esta reemplazando la clave antigua (service_role) por las nuevas.
+  const clave = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}').default ?? Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
   const r = await fetch(`${base}/object/upload/sign/${ruta}`, {
     method: 'POST',
     headers: { authorization: `Bearer ${clave}`, apikey: clave, 'content-type': 'application/json' },

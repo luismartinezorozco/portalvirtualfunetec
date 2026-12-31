@@ -1,10 +1,22 @@
-# Seguridad del portal: fases 1 a 3
+# Seguridad del portal
 
-> **No publiques `firestore.rules` todavía.** El portal actual dejaría de
-> funcionar para todos los usuarios. Se publica al final, en la fase 4.
+Reglas de Firestore, servidor, migración y pruebas del portal (`../index.html`).
+Las pruebas corren en un simulador local con datos ficticios.
 
-Esta carpeta no cambia el portal: `index.html` no la usa. Contiene las reglas
-propuestas, las funciones del servidor, la migración, el portal nuevo y sus pruebas, que corren en un simulador local con datos ficticios.
+## Cambio definitivo
+
+Con el portal sin uso, en este orden:
+
+1. Eliminar el curso de prueba y guardar una copia con `migracion/respaldo.js`.
+2. `migracion/migrar.js --aplicar --final`.
+3. Publicar el `index.html` nuevo y comprobar el acceso con cada rol.
+4. Publicar `firestore.rules`.
+5. En Authentication, desactivar el acceso anónimo.
+6. Aplicar la configuración pendiente de más abajo y pedir a todos que cambien su contraseña.
+
+Para volver atrás: publicar `firestore.transicion.rules`, activar el acceso anónimo y
+restaurar la versión anterior de la página en Vercel. Lo que se haya creado en el
+portal nuevo (usuarios, matrículas y contraseñas) no aparecerá en el anterior.
 
 ## Probar
 
@@ -41,7 +53,7 @@ migración. Las demás conservan su nombre y sus campos.
 
 `attempts` guarda las evaluaciones en curso, con sus respuestas. Solo la usa el servidor.
 
-## Servidor (fase 2)
+## Servidor
 
 Usa planes gratuitos: Firebase Spark para cuentas y datos, y Supabase para el
 servidor y los archivos. El código está en `supabase/functions/portal`, no tiene
@@ -80,9 +92,16 @@ sus cursos con el progreso y los certificados. Cambia lo siguiente:
 - Eliminar un usuario borra también su cuenta de acceso.
 
 Se entra solo con la cédula, convertida en un correo interno por
-`cuenta.js`. `portal/index.html` repite esa regla.
+`cuenta.js`. `index.html` repite esa regla.
 
-## Configuración necesaria al publicar (fase 4)
+## Reglas de transición
+
+`firestore.transicion.rules` permite usar los dos portales hasta terminar el cambio.
+Exige sesión de Firebase, permite solo las colecciones que usa hoy y protege los
+perfiles y matrículas del portal nuevo, para poder probarlo a la vez
+(`npm run test:convivencia`). `firestore.rules` son las definitivas.
+
+## Configuración necesaria al publicar
 
 - **Secreto `FIREBASE_CUENTA` en Supabase:** la clave JSON de una cuenta de
   servicio creada solo para esto, con los roles *Usuario de Cloud Datastore* y
@@ -90,33 +109,35 @@ Se entra solo con la cédula, convertida en un correo interno por
   que tiene más permisos. Nunca la guardes en el repositorio ni la envíes por chat.
 - **Depósito `cursos`:** quitar la política que permite subir archivos sin sesión,
   y limitar los tipos a PDF, JPG y PNG.
+- **Registro de cuentas:** en Authentication, desactivar el acceso anónimo e impedir
+  que los visitantes creen o eliminen cuentas. Una cuenta creada así no tiene perfil
+  y no ve nada, pero podría ocupar la cédula de otra persona.
 - **Cloudinary:** desactivar el *preset* `ml_default_funetec`. Las imágenes nuevas
   van a Supabase; las existentes siguen en Cloudinary, así que no borres esa cuenta.
 
 Supabase pausa los proyectos gratuitos que pasan cerca de una semana sin
 actividad. En pausa no funcionarían los exámenes ni la gestión, y tampoco los PDF.
 
-## Portal nuevo (fase 3)
+## Desarrollo
 
-`portal/index.html` es una copia del portal conectada a todo lo anterior.
-**El portal en uso sigue siendo el `index.html` de la raíz.** Si cambias uno
-antes de la fase 4, repite el cambio en el otro.
-
-Abierto desde `localhost`, el portal nuevo usa siempre el simulador.
+Abierto desde `localhost`, el portal usa siempre el simulador.
 
 ## Migración
 
 `migracion/migrar.js` crea cuentas, perfiles y matrículas. No borra ni cambia
 `users` ni `enrollments`. Añade a los cursos con examen final el campo
-`hasFinalExam`, que el portal actual ignora, y crea los progresos que falten.
+`hasFinalExam`, que el portal anterior ignora, y crea los progresos que falten.
 Sin `--aplicar` solo informa.
 
 Se detiene si hay cédulas repetidas o vacías, usuarios sin contraseña, ningún
 administrador activo o la clave inicial del administrador en uso.
 
-Si se repite, conserva la contraseña de las cuentas ya creadas y reemplaza
-perfiles y matrículas por los datos antiguos: no la repitas después de abrir el
-portal nuevo.
+Mientras se use el portal anterior se puede repetir: cuentas, contraseñas, perfiles
+y matrículas vuelven a quedar como en él, y se retira a quien ya no exista. El día
+del cambio, la última ejecución lleva `--aplicar --final` y bloquea las siguientes,
+que borrarían lo hecho en el portal nuevo.
+
+`migracion/respaldo.js` guarda y restaura una copia de la base.
 
 ## Límites de estas pruebas
 
@@ -124,4 +145,4 @@ No cubren Supabase real (publicación, límites, secretos y almacenamiento, que 
 es simulado) ni los datos reales. El simulador tampoco puede
 comprobar el acceso con contraseñas de menos de 6 caracteres, que se importan cifradas. Las
 consultas se deben volver a probar en un proyecto Firebase de ensayo antes de
-la fase 4, porque el simulador puede diferir de producción.
+publicar, porque el simulador puede diferir de producción.
