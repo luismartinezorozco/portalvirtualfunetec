@@ -393,6 +393,142 @@
             
             .modal-content { padding: 1.25rem; }
         }
+
+        /* === Diseño actual: ajusta los estilos anteriores, por eso debe ir al final === */
+        :root {
+            --primary: #b4141f; --primary-dark: #7d1019; --primary-light: #ee9a9e;
+            --bg: #eef0f4; --text: #181b21; --gray: #545b68; --border: #cfd4dd;
+            --success: #0a7547; --warning: #955200; --danger: #b42318;
+        }
+        h3 { font-size: 1.3rem; font-weight: 700; line-height: 1.3; }
+        h4 { font-size: 1.08rem; font-weight: 700; line-height: 1.35; }
+        :focus-visible { outline: 3px solid #2f62c4; outline-offset: 2px; }
+
+        /* Clases que el portal ya usa, pero que nunca se habían definido */
+        .block { display: block; } .cursor-pointer { cursor: pointer; } .text-left { text-align: left; }
+        .font-normal { font-weight: 400 !important; } .text-xl { font-size: 1.25rem; }
+        .text-text { color: var(--text); } .text-white { color: #fff; } .opacity-90 { opacity: .9; }
+        .bg-primary { background: var(--primary); } .bg-white { background: #fff; } .bg-bg { background: #f4f5f8; } .bg-success { background: var(--success); }
+        .border { border: 1px solid var(--border); } .border-t { border-top: 1px solid var(--border); } .border-b { border-bottom: 1px solid var(--border); }
+        .border-l-2 { border-left: 2px solid var(--border); } .border-danger { border-color: var(--danger); } .border-success { border-color: var(--success); } .border-none { border: none !important; }
+        .rounded { border-radius: 10px; } .rounded-lg { border-radius: 12px; } .shadow, .shadow-sm { box-shadow: 0 1px 3px rgba(24, 27, 33, .12); }
+        .p-0 { padding: 0 !important; } .p-2 { padding: .5rem; } .p-3 { padding: .75rem; } .px-8 { padding-left: 2rem; padding-right: 2rem; }
+        .pb-2 { padding-bottom: .5rem; } .pb-3 { padding-bottom: .75rem; } .pb-4 { padding-bottom: 1rem; } .pt-4 { padding-top: 1rem; } .pt-6 { padding-top: 1.5rem; } .pl-4 { padding-left: 1rem; }
+        .mb-0 { margin-bottom: 0; } .mb-1 { margin-bottom: .25rem; } .mb-3 { margin-bottom: .75rem; } .mt-1 { margin-top: .25rem; } .mt-6 { margin-top: 1.5rem; } .mt-8 { margin-top: 2rem; }
+        .ml-2 { margin-left: .5rem; } .ml-4 { margin-left: 1rem; } .mr-2 { margin-right: .5rem; } .gap-6 { gap: 1.5rem; } .overflow-x-hidden { overflow-x: hidden; }
+        @media (min-width: 640px) { .sm\:inline { display: inline !important; } .sm\:gap-4 { gap: 1rem; } }
+
+        /* Menú lateral y barra superior */
+        .sidebar { background: #4d0b11; border-right: none; }
+        .sidebar-header { height: 92px; background: #fff; border-bottom: none; padding: 0 !important; }
+        .sidebar-header .logo-container img, .sidebar-header .logo-container svg { height: 72px; width: 92px; }
+        .sidebar-nav { padding: 1.25rem 0; }
+        .nav-item { color: #f6dcdd; padding: 12px 14px; margin: 4px 12px; font-size: .95rem; line-height: 1.3; }
+        .nav-item:hover:not(.active) { background: rgba(255, 255, 255, .12); color: #fff; }
+        .nav-item.active, .nav-item.active .icon { color: var(--primary-dark); }
+        .nav-item.active { background: #fff; font-weight: 700; }
+        .topbar { height: 68px; box-shadow: 0 1px 4px rgba(24, 27, 33, .08); }
+        .notification-badge { background: var(--primary); }
+
+        /* Botones: rojo lleno = acción principal; contorno rojo = eliminar */
+        .btn { font-weight: 600; font-size: .95rem; transition: background-color .15s, border-color .15s; }
+        .btn-sm { font-size: .875rem; }
+        .btn:hover:not(:disabled) { transform: none !important; box-shadow: none !important; }
+        .btn-secondary, .btn-outline { background: #fff; color: var(--text); border-color: #aab1be; }
+        .btn-secondary:hover:not(:disabled), .btn-outline:hover:not(:disabled) { background: #e8ebf0; }
+        .btn-danger { background: #fff; color: var(--danger); border-color: #dc9791; }
+        .btn-danger:hover:not(:disabled) { background: var(--danger); color: #fff; }
+        .btn-success:hover:not(:disabled) { background: #075a36; }
+        .btn-card, .btn-card.warning, .btn-card.danger { min-height: 44px; padding: 9px 12px; border-radius: 10px; font-weight: 600; background: #fff; border-color: #aab1be; box-shadow: none; }
+        .btn-card.danger { color: var(--danger); border-color: #dc9791; }
+        .btn-card.warning { color: #7a4300; border-color: #dcb277; }
+        .btn-card.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+        .btn-card.success { background: var(--success); border-color: var(--success); color: #fff; }
+        .course-card .action-grid .btn-card:first-child:not(.primary) { background: var(--primary); border-color: var(--primary); color: #fff; }
+        @media (hover: hover) {
+            .btn-card:hover { transform: none; box-shadow: none; background: #e8ebf0; border-color: #7f8796; color: var(--text); }
+            .btn-card.danger:hover { background: var(--danger); border-color: var(--danger); color: #fff; }
+            .btn-card.primary:hover, .course-card .action-grid .btn-card:first-child:hover { background: var(--primary-dark); border-color: var(--primary-dark); color: #fff; }
+            .btn-card.success:hover { background: #075a36; border-color: #075a36; color: #fff; }
+        }
+
+        /* Tarjetas, formularios y tablas */
+        .card, .course-card, .content-list { border-color: var(--border); box-shadow: 0 1px 3px rgba(24, 27, 33, .09); }
+        .form-control { border-color: #98a0ae; }
+        .form-control::placeholder { color: #6a7180; }
+        .form-control:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(180, 20, 31, .16); }
+        .form-group label { font-weight: 600; }
+        .card.table-responsive { padding: 0; border-radius: 12px; overflow-x: auto; }
+        .card.table-responsive table { margin: 0; }
+        th { background: #e3e6ec; color: #343a46; text-transform: none; letter-spacing: 0; font-size: .875rem; border-top: none; padding: .8rem 1rem; }
+        td { padding: .8rem 1rem; }
+        td:first-child { font-weight: 600; }
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover { background: #f5f6f9; }
+        .badge { border: 1px solid transparent; font-size: .8rem; }
+        .badge-success { background: #dcf3e6; color: #075a36; border-color: #a3d8bd; }
+        .badge-warning { background: #fdeed2; color: #7a4300; border-color: #eccb93; }
+        .badge-danger { background: #fbe3e1; color: #8f1a12; border-color: #ecb5b0; }
+        .badge-primary { background: #e2ebfb; color: #1d458f; border-color: #b3c8ee; }
+        .badge-secondary { background: #e9ebf0; color: #343a46; border-color: #cdd2dc; }
+
+        /* Cifras del panel */
+        .course-grid > .card.text-center { text-align: left; padding: 1.25rem 1.5rem; }
+        .course-grid > .card.text-center h3 { font-size: 1rem; font-weight: 600; }
+        .course-grid > .card.text-center div { font-size: 2.6rem !important; line-height: 1.2; font-variant-numeric: tabular-nums; }
+        .course-grid > .card.text-center .text-primary { color: var(--text); }
+        .content-area .bg-primary.rounded-lg { background: var(--primary-dark) !important; }
+
+        /* Cursos: portada de color cuando no hay imagen */
+        .course-img { height: 160px; background: #7d1019; color: #fff; }
+        .course-card:nth-child(3n+2) .course-img { background: #1f4e63; }
+        .course-card:nth-child(3n) .course-img { background: #3f4a2c; }
+        .course-card:hover { transform: none; box-shadow: 0 6px 18px rgba(24, 27, 33, .16); }
+        .course-body { padding: 1.25rem; justify-content: space-between; }
+        .course-title { font-size: 1.15rem; }
+        .course-card .action-grid { gap: 8px; margin-top: 1rem; padding-top: 1rem; }
+        .progress-container { background: #d5d9e1; margin: .75rem 0 .5rem; }
+
+        /* Temario y evaluación */
+        .content-item.active { background: #fbe9ea; border-left-color: var(--primary); color: var(--primary-dark); font-weight: 700; }
+        .content-item.completed .title { text-decoration: none; }
+        .content-item.completed:not(.active) .title { color: var(--gray); }
+        #exam-form .flex.items-center { background: #fff; border: 1px solid #aab1be; border-radius: 10px; padding: .75rem 1rem; color: var(--text); }
+        #exam-form .flex.items-center:has(input:checked) { border-color: var(--primary); background: #fbe9ea; }
+        input[type=radio], input[type=checkbox] { accent-color: var(--primary); }
+        .modal-content { padding: 2rem; }
+
+        @media (max-width: 768px) {
+            html { font-size: 16px; }
+            .login-brand-panel { padding: 1.25rem 1.5rem; }
+            .login-brand-hero, .login-brand-footer { display: none; }
+            .login-form-panel { flex: 1; align-items: flex-start; }
+            #topbar-title { display: block; font-size: 1.1rem !important; }
+            .modal-content { padding: 1.5rem; }
+        }
+        @media (max-width: 480px) {
+            .course-card .btn-card { min-height: 46px; }
+            .content-area { padding: 1rem; }
+        }
+
+        /* Ajustes finos */
+        .btn-card, .login-submit-btn, .login-pass-toggle { font-family: inherit; }
+        .btn-sm { white-space: nowrap; }
+        .content-item .btn, td .btn { flex: none; }
+        @media (min-width: 481px) {
+            .content-item.mobile-stack { flex-wrap: wrap; }
+            .content-item.mobile-stack > span { flex: 1 1 260px; width: auto; margin: 0; }
+            .content-item.mobile-stack > .flex { margin-left: auto; }
+        }
+        .content-item strong { flex: none; }
+        .content-item > .flex.sm\:w-auto { flex: none; flex-wrap: wrap; }
+        .content-item.active .title, .content-item.active.completed .title { color: var(--primary-dark); font-weight: 700; }
+        .mobile-stack input.form-control { min-width: 0; flex: 1; }
+        .mobile-stack > .flex > .btn.whitespace-nowrap { width: auto; flex: none; }
+        .video-container { margin-bottom: 0; }
+        td strong { font-weight: inherit; }
+        .login-box .form-control { border-color: #98a0ae; }
+        .login-header p, .login-security-note { color: var(--gray); }
     </style>
 </head>
 <body>
