@@ -16,7 +16,7 @@ export const crearCurso = funcion(PERSONAL, async (datos, usuario) => {
   // Como hoy: el docente que crea un curso queda asignado a el.
   if (usuario.role === 'docente')
     lote.create(col('memberships').doc(`${usuario.id}_${ref.id}`), {
-      studentId: usuario.id, courseId: ref.id, studentName: usuario.name, studentDocument: usuario.document ?? '',
+      studentId: usuario.id, courseId: ref.id, studentName: usuario.name, studentDocument: usuario.document ?? '', role: 'docente',
     });
   await lote.commit();
   return { courseId: ref.id };

@@ -38,6 +38,8 @@ service cloud.firestore {
       function gestiona(courseId) { return esAdmin() || dicta(courseId); }
 
       // ---- Utilidades ----
+      // El portal escribe los ID dentro de sus botones: solo caracteres seguros.
+      function idSeguro(id) { return id.matches('^[A-Za-z0-9_-]{1,100}$'); }
       function esPropio() { return resource.data.studentId == request.auth.uid; }
       function soloCambia(campos) {
         return request.resource.data.diff(resource.data).affectedKeys().hasOnly(campos);
@@ -84,7 +86,7 @@ service cloud.firestore {
       match /contents/{id} {
         allow read: if activo()
           && (esAdmin() || pertenece(resource.data.courseId));
-        allow create: if gestiona(request.resource.data.courseId) && contenidoValido();
+        allow create: if idSeguro(id) && gestiona(request.resource.data.courseId) && contenidoValido();
         allow update: if gestiona(resource.data.courseId) && mismoCurso() && contenidoValido();
         allow delete: if gestiona(resource.data.courseId);
 
@@ -99,7 +101,7 @@ service cloud.firestore {
       // Contienen las respuestas correctas: el estudiante nunca los lee.
       match /exams/{id} {
         allow read: if gestiona(resource.data.courseId);
-        allow create: if gestiona(request.resource.data.courseId) && examenValido();
+        allow create: if idSeguro(id) && gestiona(request.resource.data.courseId) && examenValido();
         allow update: if gestiona(resource.data.courseId) && mismoCurso() && examenValido();
         allow delete: if gestiona(resource.data.courseId);
 

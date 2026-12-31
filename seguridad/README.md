@@ -1,10 +1,10 @@
-# Seguridad del portal: fases 1 y 2
+# Seguridad del portal: fases 1 a 3
 
 > **No publiques `firestore.rules` todavía.** El portal actual dejaría de
 > funcionar para todos los usuarios. Se publica al final, en la fase 4.
 
 Esta carpeta no cambia el portal: `index.html` no la usa. Contiene las reglas
-propuestas, las funciones del servidor y sus pruebas, que corren en un simulador local con datos ficticios.
+propuestas, las funciones del servidor, la migración, el portal nuevo y sus pruebas, que corren en un simulador local con datos ficticios.
 
 ## Probar
 
@@ -14,8 +14,14 @@ Requiere Node 22 y Java 21.
 cd seguridad
 npm ci
 npm --prefix functions ci
+npx playwright install chromium
 npm test
+npm run test:portal
 ```
+
+- `npm test`: reglas y funciones.
+- `npm run test:portal`: migra datos de ejemplo con el formato actual y recorre el
+  portal nuevo en un navegador, con cada rol.
 
 El proyecto `demo-funetec` no existe en Firebase: el prefijo `demo-` hace que el
 simulador no se conecte a servicios reales. A propósito no hay `.firebaserc` ni
@@ -60,8 +66,8 @@ sus cursos con el progreso y los certificados. Cambia lo siguiente:
 - Al aprobar un certificado se guarda `approvedAt`, para que la fecha impresa no cambie.
 - Eliminar un usuario borra también su cuenta de acceso.
 
-El inicio de sesión usa la cédula, convertida en un correo interno por
-`functions/cuenta.js`. Falta decidir si también se podrá entrar con el correo.
+Se entra solo con la cédula, convertida en un correo interno por
+`functions/cuenta.js`. `portal/index.html` repite esa regla.
 
 ## Pendiente
 
@@ -69,15 +75,31 @@ El inicio de sesión usa la cédula, convertida en un correo interno por
   administradores. Requiere guardar claves privadas en el servidor.
 - Elegir la región de las funciones según la ubicación de Firestore.
 
-## Lo que debe cambiar en el portal (fase 3)
+## Portal nuevo (fase 3)
 
-- Consultar por curso o por usuario; ya no se puede descargar todo.
-- Al completar un módulo, enviar solo `completedContentIds`, sin `estadoExamen`.
-- Llamar a las funciones anteriores en lugar de escribir directamente.
-- Mostrar como texto, nunca como HTML, los nombres y las notificaciones.
+`portal/index.html` es una copia del portal conectada a todo lo anterior.
+**El portal en uso sigue siendo el `index.html` de la raíz.** Si cambias uno
+antes de la fase 4, repite el cambio en el otro.
+
+Abierto desde `localhost`, el portal nuevo usa siempre el simulador.
+
+## Migración
+
+`migracion/migrar.js` crea cuentas, perfiles y matrículas. No borra ni cambia
+`users` ni `enrollments`. Añade a los cursos con examen final el campo
+`hasFinalExam`, que el portal actual ignora, y crea los progresos que falten.
+Sin `--aplicar` solo informa.
+
+Se detiene si hay cédulas repetidas o vacías, usuarios sin contraseña, ningún
+administrador activo o la clave inicial del administrador en uso.
+
+Si se repite, conserva la contraseña de las cuentas ya creadas y reemplaza
+perfiles y matrículas por los datos antiguos: no la repitas después de abrir el
+portal nuevo.
 
 ## Límites de estas pruebas
 
-No cubren Supabase, Cloudinary, la migración ni los datos reales. Las
+No cubren Supabase, Cloudinary ni los datos reales. El simulador tampoco puede
+comprobar el acceso con contraseñas de menos de 6 caracteres, que se importan cifradas. Las
 consultas se deben volver a probar en un proyecto Firebase de ensayo antes de
 la fase 4, porque el simulador puede diferir de producción.

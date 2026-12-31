@@ -209,6 +209,7 @@ describe('Docente', () => {
     const profe = como('profe');
     await no(profe.cambia('contents', 'pdf1', { url: 'javascript:alert(1)' }));
     await no(profe.cambia('contents', 'pdf1', { type: 'otro' }));
+    await no(profe.crea('contents', DATOS.contents.pdf1, "x');alert(1);('"));
     await no(profe.cambia('contents', 'pdf1', { title: '' }));
     await no(profe.cambia('exams', 'ex1', { passScore: 0 }));
     await no(profe.cambia('exams', 'ex1', { questions: [] }));

@@ -59,7 +59,7 @@ export const guardarUsuario = funcion(['admin'], async (datos, admin) => {
     for (const courseId of cursos) {
       const clave = `${userId}_${courseId}`;
       lote.set(col('memberships').doc(clave),
-        { studentId: userId, courseId, studentName: perfil.name, studentDocument: document });
+        { studentId: userId, courseId, studentName: perfil.name, studentDocument: document, role: perfil.role });
       if (perfil.role === 'student' && !conProgreso.has(courseId))
         lote.create(col('progress').doc(clave), {
           studentId: userId, courseId, completedContentIds: [], intentos: 0, estadoExamen: 'pendiente',
