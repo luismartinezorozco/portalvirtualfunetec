@@ -1,18 +1,19 @@
-# Seguridad del portal: fase 1
+# Seguridad del portal: fases 1 y 2
 
 > **No publiques `firestore.rules` todavía.** El portal actual dejaría de
 > funcionar para todos los usuarios. Se publica al final, en la fase 4.
 
 Esta carpeta no cambia el portal: `index.html` no la usa. Contiene las reglas
-propuestas y sus pruebas, que corren en un simulador local con datos ficticios.
+propuestas, las funciones del servidor y sus pruebas, que corren en un simulador local con datos ficticios.
 
-## Probar las reglas
+## Probar
 
 Requiere Node 22 y Java 21.
 
 ```bash
 cd seguridad
 npm ci
+npm --prefix functions ci
 npm test
 ```
 
@@ -33,25 +34,50 @@ Todas siguen bajo `artifacts/funetec-lms/public/data`.
 Las colecciones antiguas quedan bloqueadas, pero no se borran hasta confirmar la
 migración. Las demás conservan su nombre y sus campos.
 
-## Lo que hará el servidor (fase 2)
+`attempts` guarda las evaluaciones en curso, con sus respuestas. Solo la usa el servidor.
 
-Las reglas bloquean estas acciones desde el navegador:
+## Funciones del servidor (fase 2)
 
-- Crear, editar, desactivar y eliminar usuarios, y asignar cursos.
-- Asignar el curso a un docente cuando lo crea.
-- Eliminar cursos con sus notas y certificados.
-- Entregar y calificar exámenes y talleres, y registrar intentos.
-- Crear el progreso inicial, los certificados y las notificaciones.
-- Recibir solicitudes para repetir un examen.
-- Marcar el examen como reprobado al rechazar un certificado.
+| Función | Quién | Datos que recibe |
+|---|---|---|
+| `guardarUsuario` | Administrador | `userId` (solo al editar), `name`, `document`, `email`, `password`, `role`, `active`, `courses` |
+| `eliminarUsuario` | Administrador | `userId` |
+| `crearCurso` | Administrador y docente | `name`, `description`, `hours`, `imageUrl` |
+| `eliminarCurso` | Administrador y docente del curso | `courseId` |
+| `revisarCertificado` | Administrador y docente del curso | `certId`, `status` (`approved` o `rejected`) |
+| `autorizarRepeticion` | Administrador y docente del curso | `progressId` |
+| `iniciarEvaluacion` | Estudiante del curso | `courseId`, `contentId` (solo talleres) |
+| `enviarEvaluacion` | Estudiante del curso | `courseId`, `contentId`, `version`, `answers` |
+| `solicitarRepeticion` | Estudiante del curso | `courseId` |
+
+Se mantiene lo que hace hoy el portal, incluido que el docente cree y elimine
+sus cursos con el progreso y los certificados. Cambia lo siguiente:
+
+- Tras reprobar, no se puede repetir el examen sin autorización.
+- Si el docente edita un examen, los intentos abiertos se deben iniciar de nuevo.
+- Las contraseñas nuevas deben tener al menos 6 caracteres.
+- Un administrador no puede desactivar, eliminar ni quitar el rol a su propia cuenta.
+- Al aprobar un certificado se guarda `approvedAt`, para que la fecha impresa no cambie.
+- Eliminar un usuario borra también su cuenta de acceso.
+
+El inicio de sesión usa la cédula, convertida en un correo interno por
+`functions/cuenta.js`. Falta decidir si también se podrá entrar con el correo.
+
+## Pendiente
+
+- Subida de PDF (Supabase) e imágenes (Cloudinary) solo para docentes y
+  administradores. Requiere guardar claves privadas en el servidor.
+- Elegir la región de las funciones según la ubicación de Firestore.
 
 ## Lo que debe cambiar en el portal (fase 3)
 
 - Consultar por curso o por usuario; ya no se puede descargar todo.
 - Al completar un módulo, enviar solo `completedContentIds`, sin `estadoExamen`.
+- Llamar a las funciones anteriores en lugar de escribir directamente.
+- Mostrar como texto, nunca como HTML, los nombres y las notificaciones.
 
 ## Límites de estas pruebas
 
-No cubren Supabase, Cloudinary, el inicio de sesión ni los datos reales. Las
+No cubren Supabase, Cloudinary, la migración ni los datos reales. Las
 consultas se deben volver a probar en un proyecto Firebase de ensayo antes de
 la fase 4, porque el simulador puede diferir de producción.

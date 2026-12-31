@@ -11,7 +11,7 @@ let env;
 
 before(async () => {
   env = await initializeTestEnvironment({
-    projectId: 'demo-funetec',
+    projectId: 'demo-funetec-reglas' /* aislado de funciones.test.js */,
     firestore: { rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') },
   });
 });
@@ -213,20 +213,20 @@ describe('Docente', () => {
     await no(profe.cambia('exams', 'ex1', { passScore: 0 }));
     await no(profe.cambia('exams', 'ex1', { questions: [] }));
   });
-  test('revisa certificados de su curso, sin alterar la nota', async () => {
+  test('corrige certificados de su curso, sin alterar nota ni estado', async () => {
     const profe = como('profe');
-    await si(profe.cambia('certificates', 'pendiente', { status: 'approved' }));
+    await no(profe.cambia('certificates', 'pendiente', { status: 'approved' }));
     await si(profe.cambia('certificates', 'aprobado', { overrideName: 'Ana P.', overrideDate: '2026-01-01' }));
     await no(profe.cambia('certificates', 'aprobado', { score: 100 }));
     await no(profe.cambia('certificates', 'aprobado', { studentId: 'beto' }));
     await no(profe.cambia('certificates', 'deBeto', { overrideName: 'X' }));
     await no(profe.borra('certificates', 'aprobado'));
   });
-  test('autoriza repetir examen solo si fue solicitado y en su curso', async () => {
-    await si(como('profe').cambia('progress', 'pInactiva', { estadoExamen: 'habilitado' }));
-    await no(como('profe').cambia('progress', 'pAna', { estadoExamen: 'habilitado' }));
-    await no(como('profe').cambia('progress', 'pBeto', { estadoExamen: 'habilitado' }));
-    await no(como('otroProfe').cambia('progress', 'pBeto', { estadoExamen: 'aprobado' }));
+  test('autorizar repeticiones y crear o borrar cursos pasa por el servidor', async () => {
+    const profe = como('profe');
+    await no(profe.cambia('progress', 'pInactiva', { estadoExamen: 'habilitado' }));
+    await no(profe.crea('courses', { name: 'Nuevo' }));
+    await no(profe.borra('courses', 'c1'));
   });
 });
 
@@ -237,13 +237,11 @@ describe('Administrador', () => {
       await si(admin.lista(col));
     await no(admin.lista('notifications'));
   });
-  test('gestiona cursos, examenes, certificados y configuracion', async () => {
+  test('edita cursos, examenes, certificados y configuracion', async () => {
     const admin = como('admin');
-    await si(admin.crea('courses', { name: 'Nuevo', hours: '10' }));
     await si(admin.cambia('courses', 'c2', { name: 'X' }));
     await si(admin.cambia('exams', 'ex2', { passScore: 70 }));
-    await si(admin.cambia('certificates', 'pendiente', { status: 'rejected' }));
-    await si(admin.cambia('progress', 'pBeto', { estadoExamen: 'habilitado' }));
+    await si(admin.cambia('certificates', 'aprobado', { overrideName: 'X' }));
     await si(admin.cambia('cert_config', 'cfg', { h1: 'Nuevo' }));
   });
   test('no altera notas ni borra historial desde el navegador', async () => {

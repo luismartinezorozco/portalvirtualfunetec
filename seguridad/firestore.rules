@@ -5,7 +5,7 @@ rules_version = '2';
 // anonimo y lee la coleccion "users". Se publican en la fase 4. Ver README.md.
 //
 // Todo lo que no este permitido aqui de forma explicita queda bloqueado.
-// Las funciones del servidor (Admin SDK) no pasan por estas reglas.
+// Las funciones del servidor (carpeta functions) no pasan por estas reglas.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -71,10 +71,10 @@ service cloud.firestore {
       match /courses/{courseId} {
         allow get: if activo() && (esAdmin() || pertenece(courseId));
         allow list: if esAdmin();
-        allow create: if esAdmin() && cursoValido();
         allow update: if gestiona(courseId) && cursoValido();
-        // Eliminar arrastra notas y certificados: lo hace el servidor.
-        allow delete: if false;
+        // Docentes y administradores crean y eliminan mediante el servidor:
+        // crear asigna al docente, y eliminar arrastra progreso y certificados.
+        allow create, delete: if false;
 
         function cursoValido() {
           return texto(request.resource.data.name, 300);
@@ -113,7 +113,7 @@ service cloud.firestore {
       // Progreso. Lo crea el servidor, que tambien marca talleres y examenes.
       match /progress/{id} {
         allow read: if activo() && (esPropio() || gestiona(resource.data.courseId));
-        allow update: if completaModulo() || autorizaRepeticion();
+        allow update: if completaModulo();
         allow create, delete: if false;
 
         // El estudiante agrega un solo modulo por vez, de su curso y que no sea taller.
@@ -131,12 +131,6 @@ service cloud.firestore {
             && contenido.courseId == resource.data.courseId
             && contenido.type != 'taller';
         }
-        function autorizaRepeticion() {
-          return gestiona(resource.data.courseId)
-            && soloCambia(['estadoExamen'])
-            && resource.data.estadoExamen == 'solicitado'
-            && request.resource.data.estadoExamen == 'habilitado';
-        }
       }
 
       // Calificaciones. Las escribe el servidor y nadie las modifica.
@@ -145,17 +139,12 @@ service cloud.firestore {
         allow write: if false;
       }
 
-      // Certificados. El servidor los crea al aprobar el examen.
+      // Certificados. El servidor los crea al aprobar el examen y registra su revision.
       match /certificates/{id} {
         allow read: if activo() && (esPropio() || gestiona(resource.data.courseId));
-        allow update: if gestiona(resource.data.courseId) && (revisa() || corrigeDatos());
+        allow update: if gestiona(resource.data.courseId) && corrigeDatos();
         allow create, delete: if false;
 
-        function revisa() {
-          return soloCambia(['status'])
-            && resource.data.status == 'pending'
-            && request.resource.data.status in ['approved', 'rejected'];
-        }
         function corrigeDatos() {
           return soloCambia(['overrideName', 'overrideCourse', 'overrideDate'])
             && resource.data.status == 'approved';
@@ -168,6 +157,9 @@ service cloud.firestore {
           && soloCambia(['read']) && request.resource.data.read == true;
         allow create, delete: if false;
       }
+
+      // Evaluaciones en curso, con las respuestas. Solo las usa el servidor.
+      match /attempts/{id} { allow read, write: if false; }
 
       match /cert_config/{id} {
         allow read: if activo();
