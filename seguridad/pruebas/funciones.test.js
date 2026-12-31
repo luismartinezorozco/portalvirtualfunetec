@@ -4,8 +4,8 @@ import { after, before, beforeEach, describe, test } from 'node:test';
 import admin from 'firebase-admin';
 import { deleteApp, initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInWithEmailAndPassword } from 'firebase/auth';
-import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
-import { correoDeAcceso } from '../functions/cuenta.js';
+import { correoDeAcceso } from '../supabase/functions/portal/cuenta.js';
+import { arrancaServidor, URL_SERVIDOR } from './arranque.js';
 import { BASE } from './datos.js';
 
 process.env.FIRESTORE_EMULATOR_HOST ??= '127.0.0.1:8080';
@@ -29,15 +29,23 @@ async function entra(documento, clave = CLAVE) {
   const auth = getAuth(app);
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   if (documento) await signInWithEmailAndPassword(auth, correoDeAcceso(documento), clave);
-  const f = getFunctions(app);
-  connectFunctionsEmulator(f, '127.0.0.1', 5001);
-  return (nombre, datos) => httpsCallable(f, nombre)(datos).then((r) => r.data);
+  return async (funcion, datos) => {
+    const r = await fetch(URL_SERVIDOR, {
+      method: 'POST',
+      headers: auth.currentUser ? { authorization: `Bearer ${await auth.currentUser.getIdToken()}` } : {},
+      body: JSON.stringify({ funcion, datos }),
+    });
+    const cuerpo = await r.json();
+    if (cuerpo.error) throw Object.assign(new Error(cuerpo.error.message), { ...cuerpo.error, estado: r.status });
+    return cuerpo.data;
+  };
 }
-const falla = (promesa, codigo) => assert.rejects(promesa, { code: `functions/${codigo}` });
+const falla = (promesa, codigo) => assert.rejects(promesa, { code: codigo });
 
-let jefe, profe, otroProfe, ana, beto;
+let apaga, jefe, profe, otroProfe, ana, beto;
 
 before(async () => {
+  apaga = await arrancaServidor();
   for (const [uid, documento, role] of [
     ['admin', 'admin@funetec.com', 'admin'], ['profe', '10', 'docente'], ['otroProfe', '11', 'docente'],
     ['ana', '1', 'student'], ['beto', '2', 'student'],
@@ -45,7 +53,7 @@ before(async () => {
   [jefe, profe, otroProfe, ana, beto] = await Promise.all(
     ['admin@funetec.com', '10', '11', '1', '2'].map((d) => entra(d)));
 });
-after(async () => { await Promise.all([...apps.map(deleteApp), servidor.delete()]); });
+after(async () => { apaga(); await Promise.all([...apps.map(deleteApp), servidor.delete()]); });
 
 const pregunta = (n) => ({ q: `P${n}`, options: [`bien${n}`, `mal${n}a`, `mal${n}b`], correctIdx: 0 });
 beforeEach(async () => {
@@ -85,7 +93,7 @@ describe('Permisos', () => {
   test('sin sesion o con otro rol, ninguna funcion responde', async () => {
     const nadie = await entra(null);
     const soloAdmin = ['guardarUsuario', 'eliminarUsuario'];
-    const personal = ['crearCurso', 'eliminarCurso', 'revisarCertificado', 'autorizarRepeticion'];
+    const personal = ['crearCurso', 'eliminarCurso', 'revisarCertificado', 'autorizarRepeticion', 'autorizarSubida'];
     const alumno = ['iniciarEvaluacion', 'enviarEvaluacion', 'solicitarRepeticion'];
     for (const f of [...soloAdmin, ...personal, ...alumno]) await falla(nadie(f, {}), 'unauthenticated');
     for (const f of [...soloAdmin, ...personal]) await falla(ana(f, {}), 'permission-denied');
@@ -94,6 +102,34 @@ describe('Permisos', () => {
   test('una cuenta desactivada pierde el acceso aunque tenga la sesion abierta', async () => {
     await col('profiles').doc('ana').update({ active: false });
     await falla(ana('iniciarEvaluacion', { courseId: 'c1' }), 'permission-denied');
+  });
+});
+
+describe('Archivos', () => {
+  test('el docente sube PDF solo a su curso, e imagenes', async () => {
+    const pdf = { tipo: 'application/pdf', courseId: 'c1' };
+    const { subirA, url } = await profe('autorizarSubida', pdf);
+    assert.match(url, /\/object\/public\/cursos\/c1\/[\w-]+\.pdf$/);
+    const subida = await fetch(subirA, { method: 'PUT', headers: { 'content-type': pdf.tipo }, body: 'contenido' });
+    assert.equal(subida.status, 200);
+    assert.equal(await (await fetch(url)).text(), 'contenido');
+    assert.match((await profe('autorizarSubida', { tipo: 'image/png' })).url, /cursos\/imagenes\/[\w-]+\.png$/);
+    await falla(otroProfe('autorizarSubida', pdf), 'permission-denied');
+    await falla(jefe('autorizarSubida', { ...pdf, courseId: '..%2Fx' }), 'invalid-argument');
+    for (const tipo of ['text/html', 'image/svg+xml', 'constructor', undefined])
+      await falla(profe('autorizarSubida', { tipo, courseId: 'c1' }), 'invalid-argument');
+  });
+});
+
+describe('Peticiones', () => {
+  test('rechaza funciones desconocidas, tokens falsos y cuerpos ilegibles', async () => {
+    for (const f of ['noExiste', '__proto__', 'constructor']) await falla(jefe(f, {}), 'not-found');
+    const pide = (body, headers) => fetch(URL_SERVIDOR, { method: 'POST', body, headers });
+    assert.equal((await pide('{', {})).status, 404);
+    assert.equal((await pide('{"funcion":"crearCurso"}', { authorization: 'Bearer a.b.c' })).status, 401);
+    const previa = await fetch(URL_SERVIDOR, { method: 'OPTIONS' });
+    assert.equal(previa.status, 204);
+    assert.match(previa.headers.get('access-control-allow-headers'), /authorization/);
   });
 });
 

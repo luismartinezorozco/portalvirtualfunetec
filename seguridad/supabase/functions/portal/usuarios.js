@@ -4,8 +4,8 @@ import { correoDeAcceso } from './cuenta.js';
 const ROLES = ['student', 'docente', 'admin'];
 
 function traduce(e) {
-  if (e.code === 'auth/email-already-exists') return error('already-exists', 'La cédula ya está registrada.');
-  if (e.code === 'auth/user-not-found') return error('not-found', 'El usuario no existe.');
+  if (e.codigo === 'EMAIL_EXISTS') return error('already-exists', 'La cédula ya está registrada.');
+  if (e.codigo === 'USER_NOT_FOUND') return error('not-found', 'El usuario no existe.');
   return e;
 }
 
@@ -53,7 +53,7 @@ export const guardarUsuario = funcion(['admin'], async (datos, admin) => {
 
   try {
     const lote = db.batch();
-    lote.set(col('profiles').doc(userId), perfil, { merge: true });
+    lote.set(col('profiles').doc(userId), perfil);
     actuales.docs.filter((d) => !cursos.includes(d.data().courseId)).forEach((d) => lote.delete(d.ref));
     const conProgreso = new Set(progresos.docs.map((d) => d.data().courseId));
     for (const courseId of cursos) {
@@ -77,7 +77,7 @@ export const eliminarUsuario = funcion(['admin'], async (datos, admin) => {
   const userId = id(datos.userId, 'usuario');
   if (userId === admin.id) throw error('failed-precondition', 'No puedes eliminar tu propia cuenta.');
   // Primero el acceso: si algo falla despues, se puede repetir la operacion.
-  await auth.deleteUser(userId).catch((e) => { if (e.code !== 'auth/user-not-found') throw e; });
+  await auth.deleteUser(userId).catch((e) => { if (e.codigo !== 'USER_NOT_FOUND') throw e; });
   await borrar(
     ...['memberships', 'progress', 'certificates', 'exam_results', 'attempts']
       .map((c) => col(c).where('studentId', '==', userId)),

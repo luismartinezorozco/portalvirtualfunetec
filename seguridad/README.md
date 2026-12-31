@@ -13,13 +13,12 @@ Requiere Node 22 y Java 21.
 ```bash
 cd seguridad
 npm ci
-npm --prefix functions ci
 npx playwright install chromium
 npm test
 npm run test:portal
 ```
 
-- `npm test`: reglas y funciones.
+- `npm test`: reglas y servidor, que corre en Deno como en Supabase.
 - `npm run test:portal`: migra datos de ejemplo con el formato actual y recorre el
   portal nuevo en un navegador, con cada rol.
 
@@ -42,7 +41,20 @@ migración. Las demás conservan su nombre y sus campos.
 
 `attempts` guarda las evaluaciones en curso, con sus respuestas. Solo la usa el servidor.
 
-## Funciones del servidor (fase 2)
+## Servidor (fase 2)
+
+Usa planes gratuitos: Firebase Spark para cuentas y datos, y Supabase para el
+servidor y los archivos. El código está en `supabase/functions/portal`, no tiene
+dependencias y atiende todo en una sola dirección:
+`POST { "funcion": "...", "datos": { ... } }`, con el token de Firebase del
+usuario en `Authorization`.
+
+| Archivo | Contenido |
+|---|---|
+| `atender.js` | Recibe la petición y elige la función |
+| `base.js` | Sesión, permisos y conexión con Firebase |
+| `google.js`, `firestore.js` | Tokens de Google y acceso a Firestore |
+| `usuarios.js`, `cursos.js`, `evaluaciones.js`, `archivos.js` | Acciones del portal |
 
 | Función | Quién | Datos que recibe |
 |---|---|---|
@@ -52,6 +64,7 @@ migración. Las demás conservan su nombre y sus campos.
 | `eliminarCurso` | Administrador y docente del curso | `courseId` |
 | `revisarCertificado` | Administrador y docente del curso | `certId`, `status` (`approved` o `rejected`) |
 | `autorizarRepeticion` | Administrador y docente del curso | `progressId` |
+| `autorizarSubida` | Administrador y docente (PDF: solo en su curso) | `tipo`, `courseId` (solo PDF) |
 | `iniciarEvaluacion` | Estudiante del curso | `courseId`, `contentId` (solo talleres) |
 | `enviarEvaluacion` | Estudiante del curso | `courseId`, `contentId`, `version`, `answers` |
 | `solicitarRepeticion` | Estudiante del curso | `courseId` |
@@ -67,13 +80,21 @@ sus cursos con el progreso y los certificados. Cambia lo siguiente:
 - Eliminar un usuario borra también su cuenta de acceso.
 
 Se entra solo con la cédula, convertida en un correo interno por
-`functions/cuenta.js`. `portal/index.html` repite esa regla.
+`cuenta.js`. `portal/index.html` repite esa regla.
 
-## Pendiente
+## Configuración necesaria al publicar (fase 4)
 
-- Subida de PDF (Supabase) e imágenes (Cloudinary) solo para docentes y
-  administradores. Requiere guardar claves privadas en el servidor.
-- Elegir la región de las funciones según la ubicación de Firestore.
+- **Secreto `FIREBASE_CUENTA` en Supabase:** la clave JSON de una cuenta de
+  servicio creada solo para esto, con los roles *Usuario de Cloud Datastore* y
+  *Administrador de Firebase Authentication*. No uses la cuenta predeterminada,
+  que tiene más permisos. Nunca la guardes en el repositorio ni la envíes por chat.
+- **Depósito `cursos`:** quitar la política que permite subir archivos sin sesión,
+  y limitar los tipos a PDF, JPG y PNG.
+- **Cloudinary:** desactivar el *preset* `ml_default_funetec`. Las imágenes nuevas
+  van a Supabase; las existentes siguen en Cloudinary, así que no borres esa cuenta.
+
+Supabase pausa los proyectos gratuitos que pasan cerca de una semana sin
+actividad. En pausa no funcionarían los exámenes ni la gestión, y tampoco los PDF.
 
 ## Portal nuevo (fase 3)
 
@@ -99,7 +120,8 @@ portal nuevo.
 
 ## Límites de estas pruebas
 
-No cubren Supabase, Cloudinary ni los datos reales. El simulador tampoco puede
+No cubren Supabase real (publicación, límites, secretos y almacenamiento, que aquí
+es simulado) ni los datos reales. El simulador tampoco puede
 comprobar el acceso con contraseñas de menos de 6 caracteres, que se importan cifradas. Las
 consultas se deben volver a probar en un proyecto Firebase de ensayo antes de
 la fase 4, porque el simulador puede diferir de producción.

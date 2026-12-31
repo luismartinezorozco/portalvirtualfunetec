@@ -6,6 +6,7 @@ import { after, before, test } from 'node:test';
 import admin from 'firebase-admin';
 import { chromium } from 'playwright';
 import { migrar } from '../migracion/migrar.js';
+import { arrancaServidor } from './arranque.js';
 import { BASE } from './datos.js';
 
 process.env.FIRESTORE_EMULATOR_HOST ??= '127.0.0.1:8080';
@@ -48,11 +49,12 @@ const ANTIGUOS = {
   notifications: { n1: { userId: 'u1', message: MALICIOSO, read: false, date: '2026-01-01T00:00:00Z' } },
 };
 
-let navegador;
+let navegador, apaga;
 const web = createServer((_, r) => r.setHeader('content-type', 'text/html; charset=utf-8')
   .end(readFileSync(new URL('../portal/index.html', import.meta.url))));
 const errores = [];
 before(async () => {
+  apaga = await arrancaServidor();
   await db.recursiveDelete(db.collection('artifacts'));
   const { users } = await servidor.auth().listUsers();
   if (users.length) await servidor.auth().deleteUsers(users.map((u) => u.uid));
@@ -62,7 +64,7 @@ before(async () => {
   await new Promise((listo) => web.listen(5999, '127.0.0.1', listo));
   navegador = await chromium.launch();
 });
-after(async () => { await navegador?.close(); web.close(); await servidor.delete(); });
+after(async () => { await navegador?.close(); web.close(); apaga?.(); await servidor.delete(); });
 
 async function abre() {
   const contexto = await navegador.newContext({ acceptDownloads: true });
@@ -265,9 +267,11 @@ test('recorrido completo entre estudiante, docente y administrador', async () =>
   await menu(jefe, 'Cursos');
   await jefe.locator('.course-card', { hasText: 'Avanzado' }).getByRole('button', { name: 'Editar' }).click();
   assert.equal(await jefe.inputValue('#course-form [name=name]'), 'Curso "Avanzado" X');
+  await jefe.setInputFiles('#course-form [name=imageFile]', { name: 'a.png', mimeType: 'image/png', buffer: Buffer.from('imagen') });
   await jefe.fill('#course-form [name=name]', 'Curso "Renovado" X');
   await pulsa(jefe, 'Guardar');
   await ana.waitForFunction(() => window.DB.get('courses')[0].name.includes('Renovado'));
+  assert.match((await lee('courses', 'c1')).imageUrl, /\/cursos\/imagenes\/.+\.png$/);
 
   // Docente: contenido y examen de su curso.
   await menu(profe, 'Cursos');
@@ -277,6 +281,14 @@ test('recorrido completo entre estudiante, docente y administrador', async () =>
   await profe.fill('.modal-content [name=url]', 'https://www.youtube.com/watch?v=abcdefghijk');
   await pulsa(profe, 'Guardar');
   await ve(profe, 'Video nuevo');
+  await pulsa(profe, 'Agregar Módulo');
+  await profe.fill('.modal-content [name=title]', 'Guía nueva');
+  await profe.selectOption('.modal-content [name=type]', 'pdf');
+  await profe.setInputFiles('#content-file', { name: 'g.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-guia') });
+  await pulsa(profe, 'Guardar');
+  await ve(profe, 'Guía nueva');
+  const guia = (await cache(profe, 'contents')).find((c) => c.title === 'Guía nueva');
+  assert.equal(await (await fetch(guia.url)).text(), '%PDF-guia');
   await pulsa(profe, 'Editar Examen');
   assert.equal(await profe.locator('#questions-container input[type=text]').first().inputValue(), 'P1 <b> "x"');
   await profe.fill('#exam-score', '70');

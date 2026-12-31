@@ -1,0 +1,4 @@
+# El portal se identifica con Firebase, no con Supabase: la función verifica el
+# token de Firebase por su cuenta (google.js), por eso Supabase no debe exigir el suyo.
+[functions.portal]
+verify_jwt = false

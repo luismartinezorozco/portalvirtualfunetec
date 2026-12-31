@@ -1,10 +1,17 @@
-import { randomInt } from 'node:crypto';
 import { ahora, col, db, error, exigeCurso, funcion, id, notificacion } from './base.js';
+
+// Entero al azar entre 0 y n - 1, sin favorecer ninguno.
+function azar(n) {
+  const limite = Math.floor(2 ** 32 / n) * n;
+  let v;
+  do { [v] = crypto.getRandomValues(new Uint32Array(1)); } while (v >= limite);
+  return v % n;
+}
 
 function mezcla(lista) {
   const r = [...lista];
   for (let i = r.length - 1; i > 0; i--) {
-    const j = randomInt(i + 1);
+    const j = azar(i + 1);
     [r[i], r[j]] = [r[j], r[i]];
   }
   return r;
@@ -62,7 +69,7 @@ export const iniciarEvaluacion = funcion(['student'], async (datos, alumno) => {
     const { questions = [], passScore = 60 } = examen?.data() ?? {};
     if (!questions.length) throw error('failed-precondition', 'La evaluación aún no tiene preguntas.');
 
-    const version = `${examen.id}@${examen.updateTime.toMillis()}`;
+    const version = `${examen.id}@${examen.updateTime}`;
     let intento = (await t.get(ref)).data();
     if (intento?.version !== version) {
       intento = {

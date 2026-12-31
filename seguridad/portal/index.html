@@ -539,7 +539,6 @@
         import { initializeApp } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-app.js";
         import { getFirestore, connectFirestoreEmulator, collection, doc, setDoc, updateDoc, deleteDoc, onSnapshot, query, where, getDocs } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-firestore.js";
         import { getAuth, connectAuthEmulator, signInWithEmailAndPassword, signOut, onAuthStateChanged, EmailAuthProvider, reauthenticateWithCredential, updatePassword } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-auth.js";
-        import { getFunctions, connectFunctionsEmulator, httpsCallable } from "https://www.gstatic.com/firebasejs/12.19.0/firebase-functions.js";
 
         window.State = { currentUser: null };
         window.currentRoute = { id: null, params: {} };
@@ -568,68 +567,51 @@
         const app = initializeApp(firebaseConfig);
         const db = getFirestore(app);
         const auth = getAuth(app);
-        const functions = getFunctions(app);
         if (SIMULADOR) {
             connectAuthEmulator(auth, "http://127.0.0.1:9099", { disableWarnings: true });
             connectFirestoreEmulator(db, "127.0.0.1", 8080);
-            connectFunctionsEmulator(functions, "127.0.0.1", 5001);
         }
+
+        // El servidor vive en Supabase y reconoce al usuario por su sesión de Firebase.
+        const URL_SERVIDOR = SIMULADOR ? "http://127.0.0.1:8000" : "https://zfluxhmzribpoqrupddz.supabase.co/functions/v1/portal";
 
         // Llama a una función del servidor. Los errores llegan con un mensaje para mostrar.
-        async function servidor(nombre, datos) {
+        async function servidor(funcion, datos) {
+            let respuesta;
             try {
-                return (await httpsCallable(functions, nombre)(datos)).data;
+                const r = await fetch(URL_SERVIDOR, {
+                    method: "POST",
+                    headers: { "content-type": "application/json", authorization: `Bearer ${await auth.currentUser.getIdToken()}` },
+                    body: JSON.stringify({ funcion, datos })
+                });
+                respuesta = await r.json();
             } catch (error) {
-                console.error(nombre, error);
-                const conocidos = ["unauthenticated", "permission-denied", "invalid-argument", "failed-precondition", "not-found", "already-exists"];
-                if (conocidos.includes(String(error.code).replace("functions/", ""))) throw error;
-                throw new Error("No se pudo completar la acción. Revisa tu conexión e inténtalo de nuevo.");
+                console.error(funcion, error);
             }
+            if (respuesta && "data" in respuesta) return respuesta.data;
+            if (respuesta?.error) console.warn(funcion, respuesta.error.code);
+            throw new Error(respuesta?.error && respuesta.error.code !== "internal"
+                ? respuesta.error.message
+                : "No se pudo completar la acción. Revisa tu conexión e inténtalo de nuevo.");
         }
 
-        // Misma regla que functions/cuenta.js: si cambia una, debe cambiar la otra.
+        // El servidor autoriza cada archivo y el navegador lo envía directo a Supabase.
+        async function subirArchivo(file, courseId) {
+            const { subirA, url } = await servidor("autorizarSubida", { tipo: file.type, courseId });
+            const r = await fetch(subirA, { method: "PUT", headers: { "content-type": file.type }, body: file });
+            if (!r.ok) {
+                console.error("Subida:", r.status, await r.text());
+                throw new Error("No se pudo subir el archivo. Inténtalo de nuevo.");
+            }
+            return url;
+        }
+
+        // Misma regla que cuenta.js, en el servidor: si cambia una, debe cambiar la otra.
         function correoDeAcceso(documento) {
             const doc = String(documento).trim().toLowerCase();
             if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(doc)) return doc;
             const seguro = doc.replace(/[^a-z0-9.-]/g, (c) => `_${c.codePointAt(0).toString(16)}_`);
             return `u-${seguro}@cedula.funetec.invalid`;
-        }
-
-        const SUPABASE_URL = "https://zfluxhmzribpoqrupddz.supabase.co";
-        const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InpmbHV4aG16cmlicG9xcnVwZGR6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzY1ODAyMzcsImV4cCI6MjA5MjE1NjIzN30.KbakhQjz0hHiYAp9XqN7ABC3C6sdISn59JCPqbPiIis";
-        const SUPABASE_BUCKET = "cursos";
-
-        async function uploadPdfToSupabase(file, courseId) {
-            if (!file) throw new Error("Debe seleccionar un PDF.");
-            if (file.type !== "application/pdf") throw new Error("El archivo debe ser PDF.");
-
-            const safeFileName = file.name
-                .normalize("NFD")
-                .replace(/[\u0300-\u036f]/g, "")
-                .replace(/[^a-zA-Z0-9._-]/g, "_");
-
-            const filePath = `${courseId}/${Date.now()}_${safeFileName}`;
-
-            // Se carga solo al subir un PDF, para que una falla de ese sitio no bloquee el portal.
-            const { createClient } = await import("https://esm.sh/@supabase/supabase-js@2");
-            const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
-            const { data, error } = await supabase.storage
-                .from(SUPABASE_BUCKET)
-                .upload(filePath, file, {
-                    contentType: "application/pdf",
-                    upsert: false
-                });
-
-            if (error) {
-                console.error("Error Supabase:", error);
-                throw new Error("No se pudo subir el PDF a Supabase: " + error.message);
-            }
-
-            const { data: publicData } = supabase.storage
-                .from(SUPABASE_BUCKET)
-                .getPublicUrl(data.path);
-
-            return publicData.publicUrl;
         }
 
         const _svg = (p) => `<svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
@@ -1612,16 +1594,7 @@
                 
                 try {
                     if (file) {
-                        const formData = new FormData();
-                        formData.append("file", file);
-                        formData.append("upload_preset", "ml_default_funetec");
-                        const res = await fetch("https://api.cloudinary.com/v1_1/dkufuo5wc/image/upload", {
-                            method: "POST",
-                            body: formData
-                        });
-                        if (!res.ok) throw new Error("Error al subir la imagen a Cloudinary");
-                        const data = await res.json();
-                        imageUrl = data.secure_url;
+                        imageUrl = await subirArchivo(file);
                     }
                     
                     saveBtn.innerHTML = `Guardando curso...`;
@@ -1938,8 +1911,8 @@
                             const file = fileInput.files[0];
                             if (file.type !== "application/pdf") throw new Error("El archivo debe ser un PDF válido.");
                             
-                            if (saveBtn) saveBtn.textContent = "Subiendo PDF a Supabase...";
-                            finalUrl = await uploadPdfToSupabase(file, courseId);
+                            if (saveBtn) saveBtn.textContent = "Subiendo PDF...";
+                            finalUrl = await subirArchivo(file, courseId);
                             
                         } else {
                             finalUrl = existingUrl;
@@ -2271,13 +2244,6 @@
                 const btn = document.getElementById("save-cfg-btn");
                 if(btn) { btn.disabled = true; btn.textContent = "Guardando..."; }
                 
-                const uploadImg = async (file) => {
-                    if(!file) return null;
-                    const fd = new FormData(); fd.append("file", file); fd.append("upload_preset", "ml_default_funetec");
-                    const r = await fetch("https://api.cloudinary.com/v1_1/dkufuo5wc/image/upload", { method: "POST", body: fd });
-                    return (await r.json()).secure_url;
-                };
-
                 try {
                     let f1url = formEl.elements.f1img.value;
                     let f2url = formEl.elements.f2img.value;
@@ -2285,11 +2251,11 @@
                     let bgurl = formEl.elements.bgimg.value;
                     let qrurl = formEl.elements.qrimg.value;
                     
-                    if(formEl.elements.f1file.files[0]) f1url = await uploadImg(formEl.elements.f1file.files[0]);
-                    if(formEl.elements.f2file.files[0]) f2url = await uploadImg(formEl.elements.f2file.files[0]);
-                    if(formEl.elements.logofile.files[0]) logourl = await uploadImg(formEl.elements.logofile.files[0]);
-                    if(formEl.elements.bgfile.files[0]) bgurl = await uploadImg(formEl.elements.bgfile.files[0]);
-                    if(formEl.elements.qrfile.files[0]) qrurl = await uploadImg(formEl.elements.qrfile.files[0]);
+                    if(formEl.elements.f1file.files[0]) f1url = await subirArchivo(formEl.elements.f1file.files[0]);
+                    if(formEl.elements.f2file.files[0]) f2url = await subirArchivo(formEl.elements.f2file.files[0]);
+                    if(formEl.elements.logofile.files[0]) logourl = await subirArchivo(formEl.elements.logofile.files[0]);
+                    if(formEl.elements.bgfile.files[0]) bgurl = await subirArchivo(formEl.elements.bgfile.files[0]);
+                    if(formEl.elements.qrfile.files[0]) qrurl = await subirArchivo(formEl.elements.qrfile.files[0]);
 
                     const data = {
                         h1: formEl.elements.h1.value, h2: formEl.elements.h2.value,

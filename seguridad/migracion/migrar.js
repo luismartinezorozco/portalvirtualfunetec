@@ -7,7 +7,7 @@
 import { randomBytes, scryptSync } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import admin from 'firebase-admin';
-import { correoDeAcceso } from '../functions/cuenta.js';
+import { correoDeAcceso } from '../supabase/functions/portal/cuenta.js';
 
 const RAIZ = 'artifacts/funetec-lms/public/data';
 const SCRYPT = { N: 16384, r: 8, p: 1 };

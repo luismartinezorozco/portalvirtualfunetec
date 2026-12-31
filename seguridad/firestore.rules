@@ -5,7 +5,7 @@ rules_version = '2';
 // anonimo y lee la coleccion "users". Se publican en la fase 4. Ver README.md.
 //
 // Todo lo que no este permitido aqui de forma explicita queda bloqueado.
-// Las funciones del servidor (carpeta functions) no pasan por estas reglas.
+// Las funciones del servidor (carpeta supabase) no pasan por estas reglas.
 
 service cloud.firestore {
   match /databases/{database}/documents {
